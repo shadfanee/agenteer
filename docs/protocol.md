@@ -30,7 +30,7 @@ The **fingerprint** is the SHA-256 hash of the adapter's certificate (DER).
 The token is this JSON, encoded as base64url:
 
 ```json
-{"version": 1, "agent": "Kamu", "address": "home.example.net:8443", "invite": "<32 random bytes>", "fingerprint": "<fingerprint>"}
+{"version": 1, "agent": "Atlas", "address": "home.example.net:8443", "invite": "<32 random bytes>", "fingerprint": "<fingerprint>"}
 ```
 
 An invite adds one device and expires after 10 minutes. The adapter stores only its SHA-256 hash.
@@ -102,7 +102,7 @@ App:
 Adapter:
 
 ```json
-{"type": "hello", "version": 1, "agent": "Kamu", "store_id": "<uuid>", "features": {"cancel": true}}
+{"type": "hello", "version": 1, "agent": "Atlas", "store_id": "<uuid>", "features": {"cancel": true}}
 ```
 
 - `store_id` identifies the adapter's database. `last_change` is the last change the device knows about. A new device leaves both out.
@@ -202,7 +202,7 @@ The next piece of a reply, in order. A device ignores tokens for a message it do
 ### `message_done` (adapter → app)
 
 ```json
-{"type": "message_done", "conversation_id": "<uuid>", "message_id": "<uuid>", "state": "done", "reason": "Kamu took too long."}
+{"type": "message_done", "conversation_id": "<uuid>", "message_id": "<uuid>", "state": "done", "reason": "Atlas took too long."}
 ```
 
 The reply has ended. `reason` is present only if it didn't end with `done`, and can be shown to the user.
@@ -228,7 +228,7 @@ Stops a reply. Does nothing if it has already ended.
 ### `error` (adapter → app)
 
 ```json
-{"type": "error", "code": "busy", "message": "Kamu is still answering.", "conversation_id": "<uuid>", "message_id": "<uuid>"}
+{"type": "error", "code": "busy", "message": "Atlas is still answering.", "conversation_id": "<uuid>", "message_id": "<uuid>"}
 ```
 
 A request was refused, and nothing was saved or changed. `message` can be shown to the user. The IDs are present if the request had them.
@@ -250,7 +250,7 @@ The app treats a code it doesn't know as `failed`.
 ### `notice` (adapter → app)
 
 ```json
-{"type": "notice", "text": "Kamu asked for something this app doesn't support yet.", "conversation_id": "<uuid>"}
+{"type": "notice", "text": "Atlas asked for something this app doesn't support yet.", "conversation_id": "<uuid>"}
 ```
 
 Plain text to show the user, for anything the app has no screen for. `conversation_id` is present only if it's about one chat.
