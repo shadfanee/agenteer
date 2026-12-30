@@ -1,0 +1,141 @@
+// Everything the console shows, kept up to date with the server, and the requests that change it.
+
+/** The states an agent can report, as named in docs/protocol.md. */
+export type AgentState = 'ready' | 'waking' | 'asleep' | 'offline' | 'unknown';
+export type Connection = 'pretend';
+
+export interface Agent {
+	id: string;
+	name: string;
+	connection: Connection;
+	state: AgentState;
+	/** What devices use to reach it. It stays the same if the name changes. */
+	address: string;
+	hasPassword: boolean;
+	/** Different for every photo. Missing if there is none. */
+	photoId: string | null;
+	/** The reply it's writing right now, if any. */
+	reply: { chat: string; device: string; started: Date } | null;
+}
+
+/** A device that was added to one agent. A phone with two agents is listed once for each. */
+export interface Device {
+	id: string;
+	agentId: string;
+	name: string;
+	added: Date;
+	lastConnected: Date;
+	isOnline: boolean;
+}
+
+export interface LogEntry {
+	id: number;
+	date: Date;
+	text: string;
+	/** Missing if it isn't about one agent. */
+	agentId: string | null;
+}
+
+export const connectionTitles: Record<Connection, string> = { pretend: 'Pretend agent' };
+
+export const agents = $state<Agent[]>([]);
+export const devices = $state<Device[]>([]);
+/** Newest first. */
+export const logs = $state<LogEntry[]>([]);
+export const server = $state({ address: '', code: '', port: 0, isLoaded: false, isReachable: true });
+
+export const isRunning = (agent: Agent) => agent.state !== 'offline';
+export const isComputer = (device: Device) => /mac/i.test(device.name);
+export const photoOf = (agent: Agent) => agent.photoId && `/api/agents/${agent.id}/photo/${agent.photoId}`;
+
+// Keeping up to date
+
+const interval = 1000; // milliseconds
+let shown = '';
+
+/** Asks the server for the latest every second while the page is visible. Returns a function that stops it. */
+export function keepUpToDate(): () => void {
+	const update = () => void (document.visibilityState === 'visible' && refresh());
+	update();
+	const timer = setInterval(update, interval);
+	document.addEventListener('visibilitychange', update);
+	return () => {
+		clearInterval(timer);
+		document.removeEventListener('visibilitychange', update);
+	};
+}
+
+let latestRequest = 0;
+
+async function refresh() {
+	const request = ++latestRequest;
+	try {
+		const response = await fetch('/api/state');
+		if (!response.ok) throw new Error();
+		const text = await response.text();
+		if (request !== latestRequest) return; // a newer answer is on its way
+		server.isReachable = true;
+		if (text === shown) return; // nothing changed, so nothing is drawn again
+		shown = text;
+		show(JSON.parse(text));
+	} catch {
+		if (request === latestRequest) server.isReachable = false;
+	}
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function show(state: any) {
+	const date = (text: string) => new Date(text);
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	const replace = <T,>(list: T[], next: any[], read: (item: any) => T) => list.splice(0, list.length, ...next.map(read));
+	Object.assign(server, state.server, { isLoaded: true });
+	replace(agents, state.agents, (agent) => ({
+		...agent,
+		reply: agent.reply && { ...agent.reply, started: date(agent.reply.started) }
+	}));
+	replace(devices, state.devices, (device) => ({
+		...device,
+		added: date(device.added),
+		lastConnected: date(device.lastConnected)
+	}));
+	replace(logs, state.logs, (entry) => ({ ...entry, date: date(entry.date) }));
+}
+
+// Changing things. Each throws an Error with a message for the user if it didn't work.
+
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
+	let response: Response;
+	try {
+		const isFile = body instanceof Blob;
+		response = await fetch(`/api${path}`, {
+			method,
+			body: body === undefined || isFile ? body : JSON.stringify(body),
+			headers: body === undefined || isFile ? undefined : { 'Content-Type': 'application/json' }
+		} as RequestInit);
+	} catch {
+		throw new Error("The server can't be reached.");
+	}
+	if (!response.ok) {
+		const problem = await response.json().catch(() => null);
+		throw new Error(typeof problem?.detail === 'string' ? problem.detail : "That didn't work.");
+	}
+	await refresh();
+	return response;
+}
+
+export const addAgent = (name: string, connection: Connection) => send('POST', '/agents', { name, connection });
+export const renameAgent = (id: string, name: string) => send('PATCH', `/agents/${id}`, { name });
+export const removeAgent = (id: string) => send('DELETE', `/agents/${id}`);
+export const startAgent = (id: string) => send('POST', `/agents/${id}/start`);
+export const stopAgent = (id: string) => send('POST', `/agents/${id}/stop`);
+export const setPhoto = (id: string, photo: Blob) => send('PUT', `/agents/${id}/photo`, photo);
+export const removePhoto = (id: string) => send('DELETE', `/agents/${id}/photo`);
+export const setPassword = (id: string, password: string) => send('PUT', `/agents/${id}/password`, { password });
+export const turnOffPassword = (id: string) => send('DELETE', `/agents/${id}/password`);
+export const removeDevice = (id: string) => send('DELETE', `/devices/${id}`);
+export const setAddress = (address: string) => send('PUT', '/server/address', { address });
+
+/** The text for a QR code that adds one device, and how many seconds it lasts. */
+export async function createInvite(agentId: string): Promise<{ token: string; lifetime: number }> {
+	return (await send('POST', `/agents/${agentId}/invites`)).json();
+}

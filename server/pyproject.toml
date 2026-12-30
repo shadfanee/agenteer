@@ -1,0 +1,19 @@
+[project]
+name = "agenteer"
+version = "0.1.0"
+description = "Connects your agent to the Agenteer apps and serves its web console"
+requires-python = ">=3.12"
+dependencies = ["cryptography", "fastapi", "uvicorn", "websockets"]
+
+[project.scripts]
+agenteer = "agenteer.commands:main"
+
+[dependency-groups]
+dev = ["httpx2", "pytest"]
+
+[build-system]
+requires = ["uv_build>=0.9"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+pythonpath = ["tests"]

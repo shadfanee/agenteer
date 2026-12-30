@@ -1,0 +1,194 @@
+"""What the web console can ask for and change."""
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Annotated, Literal
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, StringConstraints
+
+from agenteer.access import devices, invites, password
+from agenteer.agents.registry import LARGEST_PHOTO, NameTaken
+
+if TYPE_CHECKING:
+    from agenteer.server import Host
+
+LOGS_SHOWN = 200
+
+
+class NewAgent(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+    connection: Literal["pretend"]
+
+
+class AgentName(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+
+
+class Password(BaseModel):
+    password: str
+
+
+class ServerAddress(BaseModel):
+    address: Annotated[str, StringConstraints(strip_whitespace=True, max_length=255, pattern=r"^[A-Za-z0-9.-]+:[0-9]{1,5}$")]
+
+
+def create_console(host: "Host") -> APIRouter:
+    api = APIRouter(prefix="/api")
+
+    def existing(agent_id: str):
+        agent = host.agents.find(agent_id)
+        if not agent:
+            raise HTTPException(404, "There is no such agent.")
+        return agent
+
+    @api.get("/server")
+    async def server() -> dict[str, int]:
+        return {"port": host.port}
+
+    @api.get("/state")
+    async def state() -> dict:
+        """Everything the console shows."""
+        return {
+            "server": {"address": host.address, "code": host.certificate.code, "port": host.port},
+            "agents": [_agent(host, agent) for agent in host.agents.all()],
+            "devices": [
+                {
+                    "id": row["id"],
+                    "agentId": row["agent_id"],
+                    "name": row["name"],
+                    "added": row["added"],
+                    "lastConnected": row["last_connected"],
+                    "isOnline": host.devices.is_connected(row["agent_id"], row["id"]),
+                }
+                for row in host.database.all("SELECT * FROM devices ORDER BY added, rowid")
+            ],
+            "logs": [
+                {"id": row["id"], "date": row["date"], "text": row["text"], "agentId": row["agent_id"]}
+                for row in host.database.all("SELECT * FROM logs ORDER BY id DESC LIMIT ?", LOGS_SHOWN)
+            ],
+        }
+
+    @api.put("/server/address", status_code=204)
+    async def set_address(new: ServerAddress) -> None:
+        host.set_address(new.address)
+
+    @api.post("/agents", status_code=201)
+    async def add_agent(new: NewAgent) -> dict[str, str]:
+        try:
+            return {"id": host.agents.add(new.name, new.connection)}
+        except NameTaken:
+            raise HTTPException(409, "Another agent already has this name.") from None
+
+    @api.patch("/agents/{agent_id}", status_code=204)
+    async def rename_agent(agent_id: str, new: AgentName) -> None:
+        existing(agent_id)
+        try:
+            host.agents.rename(agent_id, new.name)
+        except NameTaken:
+            raise HTTPException(409, "Another agent already has this name.") from None
+        host.send_profile(agent_id)
+
+    @api.delete("/agents/{agent_id}", status_code=204)
+    async def remove_agent(agent_id: str) -> None:
+        existing(agent_id)
+        await host.agents.remove(agent_id)
+        host.devices.close(agent_id)
+
+    @api.post("/agents/{agent_id}/start", status_code=204)
+    async def start_agent(agent_id: str) -> None:
+        existing(agent_id)
+        host.agents.start(agent_id)
+
+    @api.post("/agents/{agent_id}/stop", status_code=204)
+    async def stop_agent(agent_id: str) -> None:
+        existing(agent_id)
+        await host.agents.stop(agent_id)
+
+    @api.get("/agents/{agent_id}/photo/{photo_id}")
+    async def photo(agent_id: str, photo_id: str) -> Response:
+        agent = existing(agent_id)
+        if not agent["photo"] or agent["photo_id"] != photo_id:
+            raise HTTPException(404, "There is no such photo.")
+        headers = {"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"}
+        return Response(agent["photo"], media_type="image/jpeg", headers=headers)
+
+    @api.put("/agents/{agent_id}/photo", status_code=204)
+    async def set_photo(agent_id: str, request: Request) -> None:
+        existing(agent_id)
+        data = b""
+        async for part in request.stream():
+            data += part
+            if len(data) > LARGEST_PHOTO:
+                raise HTTPException(413, "That photo is too large.")
+        if not data.startswith(b"\xff\xd8\xff"):
+            raise HTTPException(422, "The photo has to be a JPEG.")
+        host.agents.set_photo(agent_id, data)
+        host.send_profile(agent_id)
+
+    @api.delete("/agents/{agent_id}/photo", status_code=204)
+    async def remove_photo(agent_id: str) -> None:
+        existing(agent_id)
+        host.agents.set_photo(agent_id, None)
+        host.send_profile(agent_id)
+
+    @api.post("/agents/{agent_id}/invites", status_code=201)
+    async def invite(agent_id: str) -> dict:
+        agent = existing(agent_id)
+        token = invites.create(
+            host.database, agent_id, agent["name"], host.agent_address(agent), host.certificate.fingerprint
+        )
+        return {"token": token, "lifetime": invites.LIFETIME}
+
+    @api.put("/agents/{agent_id}/password", status_code=204)
+    async def set_password(agent_id: str, new: Password) -> None:
+        agent = existing(agent_id)
+        if problem := password.problem(new.password, agent["name"]):
+            raise HTTPException(422, problem)
+        await password.save(host.database, agent_id, new.password)
+        host.database.log("Password set", agent_id)
+
+    @api.delete("/agents/{agent_id}/password", status_code=204)
+    async def turn_off_password(agent_id: str) -> None:
+        existing(agent_id)
+        password.turn_off(host.database, agent_id)
+        host.database.log("Password turned off", agent_id)
+
+    @api.delete("/devices/{device_id}", status_code=204)
+    async def remove_device(device_id: str) -> None:
+        device = host.database.one("SELECT * FROM devices WHERE id = ?", device_id)
+        if not device:
+            raise HTTPException(404, "There is no such device.")
+        devices.remove(host.database, device_id)
+        host.devices.close(device["agent_id"], device_id)
+        host.database.log(f"{device['name']} was removed", device["agent_id"])
+
+    return api
+
+
+def _agent(host: "Host", agent) -> dict:
+    replies = host.chats.replies(agent["id"])
+    newest = max(replies, key=lambda reply: reply.started, default=None)
+    return {
+        "id": agent["id"],
+        "name": agent["name"],
+        "connection": agent["connection"],
+        "state": host.agents.state(agent["id"]),
+        "address": host.agent_address(agent),
+        "hasPassword": agent["password_hash"] is not None,
+        "photoId": agent["photo_id"],
+        "reply": newest
+        and {
+            "chat": newest.chat_title,
+            "device": newest.device_name,
+            "started": datetime.fromtimestamp(newest.started, UTC).isoformat(),
+        },
+    }
+
+
+async def only_this_site(request: Request, call_next) -> Response:
+    """Stops other websites open in the same browser from changing anything here."""
+    origin = request.headers.get("origin")
+    if origin and request.method not in ("GET", "HEAD") and urlsplit(origin).netloc != request.headers.get("host"):
+        return Response("Not from this site", 403)
+    return await call_next(request)
