@@ -1,0 +1,31 @@
+services:
+  agenteer:
+    build: .
+    image: agenteer
+    command:
+      - --port=${AGENTEER_PORT:-8420}
+      - --device-port=${AGENTEER_DEVICE_PORT:-8443}
+      - --address=${AGENTEER_ADDRESS:-localhost:8443}
+    ports:
+      # 127.0.0.1 keeps the console private to this computer.
+      - "127.0.0.1:${AGENTEER_PORT:-8420}:${AGENTEER_PORT:-8420}"
+      # Devices come from outside this computer. They only get in with a key that was added in the console.
+      - "${AGENTEER_DEVICE_PORT:-8443}:${AGENTEER_DEVICE_PORT:-8443}"
+    volumes:
+      - data:/data
+    extra_hosts:
+      # Lets it reach an agent running on this computer, also on Linux.
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${AGENTEER_PORT:-8420}/api/server', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+
+volumes:
+  data:
