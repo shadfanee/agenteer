@@ -27,6 +27,15 @@ def create(database: Database, agent_id: str, name: str, address: str, fingerpri
     return base64url(json.dumps(token, ensure_ascii=False, separators=(",", ":")).encode())
 
 
+def is_good(database: Database, agent_id: str, invite: bytes) -> bool:
+    """Whether the invite could be used now. It stays unused."""
+    return bool(
+        database.one(
+            "SELECT 1 FROM invites WHERE hash = ? AND agent_id = ? AND expires >= ?", _hash(invite), agent_id, time.time()
+        )
+    )
+
+
 def use(database: Database, agent_id: str, invite: bytes) -> bool:
     """Whether the invite is good. It can't be used again after this."""
     with database as db:

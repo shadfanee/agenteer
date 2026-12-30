@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from agenteer.access import devices
-from agenteer.access.login import log_in
+from agenteer.access.login import log_in, may_preview
 from agenteer.encoding import base64url
 from agenteer.messages import (
-    Cancel, Delete, Hello, HistoryRequest, Login, PhotoRequest, Refused, Rename, UserMessage, parse,
+    Cancel, Delete, Hello, HistoryRequest, Login, PhotoRequest, Preview, Refused, Rename, UserMessage, parse,
 )  # fmt: skip
 
 if TYPE_CHECKING:
@@ -42,6 +42,8 @@ class Connection:
                 if not await self._log_in():
                     self._host.failed_logins.add(address)
                     raise Refused("login_failed", "This device isn't known, or the code or password is wrong.")
+                if not self.id:
+                    return  # it only wanted a preview
                 hello = await self._receive_only(Hello)
             if hello.version != VERSION:
                 raise Refused("unsupported_version", "The app and the server have different versions.")
@@ -78,30 +80,42 @@ class Connection:
             raise WebSocketDisconnect(event.get("code", 1005))
         return parse(event.get("text") or "")
 
-    async def _receive_only(self, kind: type):
+    async def _receive_only(self, *kinds: type):
         message = await self._receive()
-        if not isinstance(message, kind):
+        if not isinstance(message, kinds):
             raise Refused("bad_request", "The app sent something else than expected.")
         return message
 
     # Login
 
     async def _log_in(self) -> bool:
+        """Whether the device was let in, or got the preview it asked for."""
         nonce = secrets.token_bytes(32)
         self.send({"type": "challenge", "nonce": base64url(nonce)})
         try:
-            login = await self._receive_only(Login)
+            request = await self._receive_only(Login, Preview)
         except Refused:
             return False  # nothing but login_failed is said before the login
         agent = self._host.agents.find_by_path(self._socket.path_params["path"].strip("/"))
         if not agent:
             return False
-        device_id = await log_in(self._host.database, agent["id"], login, nonce, self._host.certificate.fingerprint)
-        if not device_id:
-            self._host.database.log("A device wasn't let in", agent["id"])
-            return False
-        self.id, self._agent_id = device_id, agent["id"]
-        return True
+        database = self._host.database
+        if isinstance(request, Preview):
+            is_allowed = await may_preview(database, agent["id"], request)
+            if is_allowed:
+                self._send_preview(agent)
+        else:
+            device_id = await log_in(database, agent["id"], request, nonce, self._host.certificate.fingerprint)
+            is_allowed = device_id is not None
+            if is_allowed:
+                self.id, self._agent_id = device_id, agent["id"]
+        if not is_allowed:
+            database.log("A device wasn't let in", agent["id"])
+        return is_allowed
+
+    def _send_preview(self, agent) -> None:
+        photo = {"photo": base64url(agent["photo"])} if agent["photo"] else {}
+        self.send({"type": "preview", "agent": self._host.profile(agent), **photo})
 
     # After the login
 

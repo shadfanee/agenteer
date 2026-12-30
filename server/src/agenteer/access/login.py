@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from agenteer.access import devices, invites, password
 from agenteer.database import Database
-from agenteer.messages import Login
+from agenteer.messages import Login, Preview
 
 PURPOSE = b"agent-login-v1"
 
@@ -27,6 +27,15 @@ async def log_in(database: Database, agent_id: str, login: Login, nonce: bytes, 
     else:
         may_join = False
     return devices.add(database, agent_id, login.public_key) if may_join else None
+
+
+async def may_preview(database: Database, agent_id: str, preview: Preview) -> bool:
+    """Whether it has a good invite or password. Adds no device, and a wrong password counts like in a login."""
+    if preview.invite is not None:
+        return invites.is_good(database, agent_id, preview.invite)
+    if preview.password is not None:
+        return await password.is_right(database, agent_id, preview.password)
+    return False
 
 
 def _signed(login: Login, text: bytes) -> bool:

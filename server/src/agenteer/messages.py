@@ -19,6 +19,11 @@ class Login(BaseModel):
     password: str | None = None
 
 
+class Preview(BaseModel):
+    invite: Binary | None = None
+    password: str | None = None
+
+
 class Hello(BaseModel):
     version: int
     device: str = Field(min_length=1, max_length=100)
@@ -58,6 +63,7 @@ class Cancel(BaseModel):
 
 TYPES: dict[str, type[BaseModel]] = {
     "login": Login,
+    "preview": Preview,
     "hello": Hello,
     "photo_request": PhotoRequest,
     "history_request": HistoryRequest,

@@ -8,6 +8,7 @@ from device import Key, read_token
 from starlette.websockets import WebSocketDisconnect
 
 from agenteer.access import invites, password
+from agenteer.encoding import from_base64url
 
 
 @pytest.fixture
@@ -113,6 +114,55 @@ def test_an_invite_expires(client, host, agent, monkeypatch):
     later = time.time() + invites.LIFETIME + 1
     monkeypatch.setattr(invites.time, "time", lambda: later)
     assert refused(client, host, agent, invite=invite)
+
+
+def preview(client, host, agent_id, **extra):
+    """The answer to a preview, after which the connection has to close."""
+    with client.websocket_connect(path(host, agent_id)) as socket:
+        assert socket.receive_json()["type"] == "challenge"
+        socket.send_json({"type": "preview", **extra})
+        answer = socket.receive_json()
+        with pytest.raises(WebSocketDisconnect):
+            socket.receive_json()
+    return answer
+
+
+def test_a_preview_adds_no_device_and_keeps_the_invite(client, host, agent):
+    token = new_invite(client, agent)
+    profile = {"id": agent, "metadata": token["metadata"]}
+    assert preview(client, host, agent, invite=token["invite"]) == {"type": "preview", "agent": profile}
+    photo = b"\xff\xd8\xff" + b"picture" * 100
+    client.put(f"/api/agents/{agent}/photo", content=photo)
+    answer = preview(client, host, agent, invite=token["invite"])
+    assert from_base64url(answer["photo"]) == photo and answer["agent"]["metadata"]["photo_id"]
+    assert client.get("/api/state").json()["devices"] == []
+    with Phone(client, host, agent, invite=token["invite"]) as phone:
+        phone.next("hello")
+    assert preview(client, host, agent, invite=token["invite"])["code"] == "login_failed"
+
+
+def test_a_preview_needs_a_good_invite_for_this_agent(client, host, agent, monkeypatch):
+    other = client.post("/api/agents", json={"name": "Other", "connection": "pretend"}).json()["id"]
+    invite = new_invite(client, agent)["invite"]
+    assert preview(client, host, other, invite=invite)["code"] == "login_failed"
+    assert preview(client, host, agent)["code"] == "login_failed"
+    later = time.time() + invites.LIFETIME + 1
+    monkeypatch.setattr(invites.time, "time", lambda: later)
+    assert preview(client, host, agent, invite=invite)["code"] == "login_failed"
+
+
+def test_guessing_passwords_with_previews_is_limited(client, host, agent, monkeypatch):
+    monkeypatch.setattr(password, "WRONG_PER_DAY", 2)
+    good = "correct horse battery"
+    client.put(f"/api/agents/{agent}/password", json={"password": good})
+    assert preview(client, host, agent, password=good)["agent"]["id"] == agent
+    for _ in range(2):
+        assert preview(client, host, agent, password="wrong horse battery")["code"] == "login_failed"
+    assert preview(client, host, agent, password=good)["code"] == "login_failed"  # turned off
+    for _ in range(7):
+        preview(client, host, agent)
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect(path(host, agent)):
+        pass
 
 
 def test_refuses_a_signature_for_another_server(client, host, agent):
@@ -265,8 +315,6 @@ def test_the_profile_follows_the_server(client, phone, agent):
     assert client.put(f"/api/agents/{agent}/photo", content=photo).status_code == 204
     photo_id = phone.next("agent")["agent"]["metadata"]["photo_id"]
     phone.send(type="photo_request", photo_id=photo_id)
-    from agenteer.encoding import from_base64url
-
     assert from_base64url(phone.next("photo")["data"]) == photo
     client.delete(f"/api/agents/{agent}/photo")
     assert "photo_id" not in phone.next("agent")["agent"]["metadata"]

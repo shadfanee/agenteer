@@ -15,7 +15,7 @@ iPhone / Mac app  ⇄  encrypted WebSocket  ⇄  adapter  ⇄  agent
 | Set in the adapter, the same on every device | Set on each device, and never sent |
 | --- | --- |
 | The agent's `id`, name, address and photo | Its color, and whether it's the default agent |
-| | Its picture: the adapter's photo, the device's own photo, or an icon |
+| | Its picture: the adapter's photo, or the device's own photo or icon, which always wins |
 
 The `id` and the address never change when the agent is renamed.
 
@@ -37,8 +37,8 @@ The **fingerprint** is the SHA-256 hash of the adapter's certificate (DER).
 ### With an invite
 
 1. On the computer, the user opens the agent and asks for a QR code. The adapter shows a token, as a code and as text.
-2. In the app, the user scans the code or pastes the text. It fills in the name and address, which can't be edited.
-3. The user chooses the picture, the color and whether it's the default agent, then taps Save. Only then does the app connect. It keeps the agent only if that works.
+2. In the app, the user scans the code or pastes the text. The app asks for a `preview` and opens the form with the name, address and photo filled in. The name and address can't be edited.
+3. The user can choose their own photo or an icon instead, the color, and whether it's the default agent, then taps Save. Only then is the device added. The app keeps the agent only if that works.
 
 The token is this JSON, encoded as base64url:
 
@@ -54,7 +54,7 @@ An invite adds one device to one agent and expires after 10 minutes. If it expir
 
 1. In the app, the user enters the agent's address, such as `home.example.net:8443/atlas`, and its password. The name comes from the adapter.
 2. The app connects, reads the certificate, disconnects, and shows a code: the first 80 bits of the fingerprint in base32, such as `7KQ2-M5XF-4TRB-W3HN`.
-3. The user compares it with the code the adapter shows on the computer, and confirms. Only then does the app connect again and send the password.
+3. The user compares it with the code the adapter shows on the computer, and confirms. Only then does the app connect again and send the password, to ask for a `preview`. The rest is the same as with an invite.
 
 The password:
 
@@ -75,10 +75,10 @@ The adapter lists each agent's devices, with their name, when it was added and w
 ## Connecting
 
 1. The app opens a `wss://` connection to the agent's address, including its path. It accepts the certificate only if it matches the fingerprint. If not, it disconnects before sending anything.
-2. The adapter sends `challenge`, and the app answers with `login`.
+2. The adapter sends `challenge`, and the app answers with `login`, or with `preview` if it only wants to see the agent.
 3. Each side sends `hello`.
 
-Until the login succeeds, the adapter sends nothing but the challenge or a `login_failed` error, and closes the connection after 10 seconds. After 10 failed logins from one address, it refuses that address for 10 minutes.
+Until the login succeeds, the adapter sends nothing but the challenge, a `preview` or a `login_failed` error, and closes the connection after 10 seconds. After 10 failed logins or previews from one address, it refuses that address for 10 minutes.
 
 This is the same over port forwarding, Tailscale, WireGuard and a home network. Every connection uses TLS 1.3. Older versions and unencrypted connections are refused. In the app this needs Apple's Network framework: URLSession refuses the adapter's certificate when the address is a public name.
 
@@ -99,6 +99,25 @@ A new random value for every connection, so an old login can't be replayed.
 - `signature` is an ECDSA signature (SHA-256, DER) of the text `agent-login-v1`, then the nonce, then the fingerprint, as raw bytes. Including the fingerprint stops an impostor from passing the login on.
 - `public_key` is in X9.63 form. Binary values are base64url without padding.
 - `invite` or `password` is sent only when adding the device. The key, invite or password has to belong to the agent in the address. If the adapter already knows the key, it ignores them, so the app can safely try again if the connection drops while it's being added.
+
+### `preview` (both ways, instead of `login`)
+
+App:
+
+```json
+{"type": "preview", "invite": "<from the token>"}
+```
+
+Adapter:
+
+```json
+{"type": "preview", "agent": {"id": "<uuid>", "metadata": {"name": "Atlas", "address": "home.example.net:8443/atlas", "photo_id": "<id>"}}, "photo": "<JPEG>"}
+```
+
+- Shows the agent before the device is added. It adds nothing and doesn't use up the invite.
+- The app sends an `invite` or a `password`. If it's wrong or expired, the answer is `login_failed`. A wrong password counts toward the same limits as in a login.
+- `agent` is the same as in `hello`. `photo` is left out if there is none.
+- The adapter closes the connection after its answer.
 
 ## Messages
 
