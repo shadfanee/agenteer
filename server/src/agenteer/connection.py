@@ -1,0 +1,163 @@
+"""One device's connection, from the login until it closes."""
+
+import asyncio
+import json
+import secrets
+from typing import TYPE_CHECKING
+
+from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from agenteer.access import devices
+from agenteer.access.login import log_in
+from agenteer.encoding import base64url
+from agenteer.messages import (
+    Cancel, Delete, Hello, HistoryRequest, Login, PhotoRequest, Refused, Rename, UserMessage, parse,
+)  # fmt: skip
+
+if TYPE_CHECKING:
+    from agenteer.server import Host
+
+VERSION = 1
+LOGIN_TIME = 10  # seconds
+MOST_WAITING = 2000  # messages a slow device can fall behind before it's disconnected
+
+
+class Connection:
+    def __init__(self, socket: WebSocket, host: "Host") -> None:
+        self.id = ""
+        self.name = "Device"
+        self._agent_id = ""
+        self._socket = socket
+        self._host = host
+        self._waiting: asyncio.Queue[dict | None] = asyncio.Queue()
+
+    async def run(self) -> None:
+        address = self._socket.client.host if self._socket.client else ""
+        if self._host.failed_logins.is_refused(address):
+            return await self._socket.close()  # before accepting, so nothing is sent
+        await self._socket.accept()
+        sender = asyncio.create_task(self._send_waiting())
+        try:
+            async with asyncio.timeout(LOGIN_TIME):
+                if not await self._log_in():
+                    self._host.failed_logins.add(address)
+                    raise Refused("login_failed", "This device isn't known, or the code or password is wrong.")
+                hello = await self._receive_only(Hello)
+            if hello.version != VERSION:
+                raise Refused("unsupported_version", "The app and the server have different versions.")
+            await self._stay(hello)
+        except Refused as refused:
+            self.send(refused.message)
+        except (WebSocketDisconnect, TimeoutError):
+            pass
+        finally:
+            self.close()
+            await asyncio.gather(sender, return_exceptions=True)
+
+    def send(self, message: dict) -> None:
+        if self._waiting.qsize() > MOST_WAITING:
+            self.close()
+        else:
+            self._waiting.put_nowait(message)
+
+    def close(self) -> None:
+        """Closes after sending what's already waiting."""
+        self._waiting.put_nowait(None)
+
+    async def _send_waiting(self) -> None:
+        try:
+            while (message := await self._waiting.get()) is not None:
+                await self._socket.send_text(json.dumps(message, ensure_ascii=False))
+            await self._socket.close()
+        except (WebSocketDisconnect, RuntimeError):
+            pass  # the device is already gone
+
+    async def _receive(self):
+        event = await self._socket.receive()
+        if event["type"] == "websocket.disconnect":
+            raise WebSocketDisconnect(event.get("code", 1005))
+        return parse(event.get("text") or "")
+
+    async def _receive_only(self, kind: type):
+        message = await self._receive()
+        if not isinstance(message, kind):
+            raise Refused("bad_request", "The app sent something else than expected.")
+        return message
+
+    # Login
+
+    async def _log_in(self) -> bool:
+        nonce = secrets.token_bytes(32)
+        self.send({"type": "challenge", "nonce": base64url(nonce)})
+        try:
+            login = await self._receive_only(Login)
+        except Refused:
+            return False  # nothing but login_failed is said before the login
+        agent = self._host.agents.find_by_path(self._socket.path_params["path"].strip("/"))
+        if not agent:
+            return False
+        device_id = await log_in(self._host.database, agent["id"], login, nonce, self._host.certificate.fingerprint)
+        if not device_id:
+            self._host.database.log("A device wasn't let in", agent["id"])
+            return False
+        self.id, self._agent_id = device_id, agent["id"]
+        return True
+
+    # After the login
+
+    async def _stay(self, hello: Hello) -> None:
+        host, self.name = self._host, hello.device
+        agent = host.agents.find(self._agent_id)
+        if not agent or not host.database.one("SELECT 1 FROM devices WHERE id = ?", self.id):
+            return  # removed while it was logging in
+        devices.connected(host.database, self.id, self.name)
+        host.database.log(f"{self.name} connected", self._agent_id)
+        store_id = host.database.meta("store_id")
+        knows_this_store = hello.store_id == store_id and hello.last_change is not None
+        self.send(
+            {
+                "type": "hello",
+                "version": VERSION,
+                "agent": host.profile(agent),
+                "store_id": store_id,
+                "features": {"cancel": True},
+            }
+        )
+        self.send(host.chats.changes(self._agent_id, hello.last_change if knows_this_store else None))
+        self.send({"type": "status", "agent_state": host.agents.state(self._agent_id)})
+        host.devices.add(self._agent_id, self)
+        try:
+            while True:
+                try:
+                    self._handle(await self._receive())
+                except Refused as refused:
+                    self.send(refused.message)
+        finally:
+            host.devices.discard(self._agent_id, self)
+            devices.disconnected(host.database, self.id)
+            if host.agents.find(self._agent_id):
+                host.database.log(f"{self.name} disconnected", self._agent_id)
+
+    def _handle(self, message) -> None:
+        chats, agent_id = self._host.chats, self._agent_id
+        match message:
+            case UserMessage():
+                chats.receive(agent_id, self, message)
+            case HistoryRequest():
+                self.send(chats.history(agent_id, message))
+            case Rename():
+                chats.rename(agent_id, message)
+            case Delete():
+                chats.delete(agent_id, message)
+            case Cancel():
+                chats.cancel(agent_id, message)
+            case PhotoRequest():
+                self._send_photo(message.photo_id)
+            case _:
+                raise Refused("bad_request", "The app is already connected.")
+
+    def _send_photo(self, photo_id: str) -> None:
+        agent = self._host.agents.find(self._agent_id)
+        if not agent or not agent["photo"] or agent["photo_id"] != photo_id:
+            raise Refused("not_found", "That photo has been replaced.")
+        self.send({"type": "photo", "photo_id": photo_id, "data": base64url(agent["photo"])})

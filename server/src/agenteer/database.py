@@ -1,0 +1,110 @@
+"""The SQLite database. Everything runs on the event loop's thread, so one connection is enough."""
+
+import sqlite3
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value ANY) STRICT;
+CREATE TABLE IF NOT EXISTS agents (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    path TEXT NOT NULL UNIQUE,
+    connection TEXT NOT NULL,
+    is_on INTEGER NOT NULL DEFAULT 1,
+    photo BLOB,
+    photo_id TEXT,
+    password_hash TEXT,
+    wrong_passwords INTEGER NOT NULL DEFAULT 0,
+    wrong_passwords_day TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS devices (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL REFERENCES agents ON DELETE CASCADE,
+    public_key BLOB NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    added TEXT NOT NULL,
+    last_connected TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS invites (
+    hash BLOB PRIMARY KEY,
+    agent_id TEXT NOT NULL REFERENCES agents ON DELETE CASCADE,
+    expires REAL NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS chats (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL REFERENCES agents ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    created TEXT NOT NULL,
+    last_used TEXT NOT NULL,
+    change INTEGER NOT NULL,
+    is_deleted INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE TABLE IF NOT EXISTS messages (
+    position INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    chat_id TEXT NOT NULL REFERENCES chats ON DELETE CASCADE,
+    sender TEXT NOT NULL,
+    reply_to TEXT,
+    text TEXT NOT NULL,
+    date TEXT NOT NULL,
+    state TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id, position);
+CREATE TABLE IF NOT EXISTS logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date TEXT NOT NULL,
+    text TEXT NOT NULL,
+    agent_id TEXT REFERENCES agents ON DELETE SET NULL
+) STRICT;
+"""
+LOGS_KEPT = 5000
+
+
+def now() -> str:
+    """The time as the protocol writes it: UTC, in whole seconds."""
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Database:
+    def __init__(self, file: Path | str) -> None:
+        self.connection = sqlite3.connect(file, check_same_thread=False)  # the tests start the loop in another thread
+        self.connection.row_factory = sqlite3.Row
+        self.connection.execute("PRAGMA foreign_keys = ON")
+        self.connection.execute("PRAGMA journal_mode = WAL")
+        self.connection.execute("PRAGMA synchronous = NORMAL")
+        self.connection.executescript(SCHEMA)
+        with self.connection:
+            self.connection.execute("INSERT OR IGNORE INTO meta VALUES ('store_id', ?), ('change', 0)", [str(uuid.uuid4())])
+
+    def __enter__(self) -> sqlite3.Connection:
+        """`with database as db:` saves everything in the block, or nothing if it fails."""
+        return self.connection.__enter__()
+
+    def __exit__(self, *error) -> None:
+        self.connection.__exit__(*error)
+
+    def one(self, query: str, *values) -> sqlite3.Row | None:
+        return self.connection.execute(query, values).fetchone()
+
+    def all(self, query: str, *values) -> list[sqlite3.Row]:
+        return self.connection.execute(query, values).fetchall()
+
+    def meta(self, key: str):
+        row = self.one("SELECT value FROM meta WHERE key = ?", key)
+        return row and row["value"]
+
+    def set_meta(self, key: str, value) -> None:
+        with self as db:
+            db.execute("INSERT INTO meta VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [key, value])
+
+    def next_change(self) -> int:
+        """Numbers a change to a chat. Call it inside `with`."""
+        self.connection.execute("UPDATE meta SET value = value + 1 WHERE key = 'change'")
+        return self.meta("change")
+
+    def log(self, text: str, agent_id: str | None = None) -> None:
+        with self as db:
+            db.execute("INSERT INTO logs (date, text, agent_id) VALUES (?, ?, ?)", [now(), text, agent_id])
+            db.execute("DELETE FROM logs WHERE id <= (SELECT MAX(id) FROM logs) - ?", [LOGS_KEPT])

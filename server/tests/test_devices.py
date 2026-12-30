@@ -1,0 +1,323 @@
+"""The protocol, from a device's side."""
+
+import time
+import uuid
+
+import pytest
+from device import Key, read_token
+from starlette.websockets import WebSocketDisconnect
+
+from agenteer.access import invites, password
+
+
+@pytest.fixture
+def agent(client):
+    return client.post("/api/agents", json={"name": "Atlas", "connection": "pretend"}).json()["id"]
+
+
+def path(host, agent_id):
+    return "ws://localhost:9000/" + host.agents.find(agent_id)["path"]
+
+
+def new_invite(client, agent_id):
+    return read_token(client.post(f"/api/agents/{agent_id}/invites").json()["token"])
+
+
+class Phone:
+    """Logs in and says hello. `extra` is the invite or password."""
+
+    def __init__(self, client, host, agent_id, key=None, hello=None, **extra):
+        self.key = key or Key()
+        self._socket = client.websocket_connect(path(host, agent_id))
+        self._host, self._extra, self._hello = host, extra, hello or {}
+
+    def __enter__(self):
+        self.socket = self._socket.__enter__()
+        nonce = self.next("challenge")["nonce"]
+        self.send(**self.key.login(nonce, self._host.certificate.fingerprint, **self._extra))
+        self.send(type="hello", version=1, device="iPhone", **self._hello)
+        return self
+
+    def __exit__(self, *error):
+        self._socket.__exit__(*error)
+
+    def send(self, **message):
+        self.socket.send_json(message)
+
+    def next(self, kind):
+        """The next message, which has to be of this kind."""
+        message = self.socket.receive_json()
+        assert message["type"] == kind, message
+        return message
+
+    def until(self, kind):
+        while (message := self.socket.receive_json())["type"] != kind:
+            pass
+        return message
+
+    def say(self, text, chat=None, message=None):
+        chat, message = chat or str(uuid.uuid4()), message or str(uuid.uuid4())
+        self.send(type="user_message", conversation_id=chat, message_id=message, text=text)
+        return chat, message
+
+
+@pytest.fixture
+def phone(client, host, agent):
+    with Phone(client, host, agent, invite=new_invite(client, agent)["invite"]) as phone:
+        phone.hello, phone.chats, phone.status = phone.next("hello"), phone.next("chats"), phone.next("status")
+        yield phone
+
+
+def test_the_token_has_the_profile(client, host, agent):
+    token = new_invite(client, agent)
+    assert token["id"] == agent
+    assert token["metadata"] == {"name": "Atlas", "address": "home.example.net:8443/atlas"}
+
+
+def test_connects_with_an_invite(client, phone, agent):
+    token = new_invite(client, agent)
+    assert phone.hello["agent"] == {"id": token["id"], "metadata": token["metadata"]}  # the same shape as the QR code
+    assert phone.chats["complete"] is True and phone.chats["changed"] == []
+
+
+def test_a_known_device_needs_no_invite(client, host, agent):
+    key, invite = Key(), new_invite(client, agent)["invite"]
+    for extra in ({"invite": invite}, {}, {"invite": invite}):  # the last one tries again, as after a lost connection
+        with Phone(client, host, agent, key, **extra) as phone:
+            phone.next("hello")
+    assert len(client.get("/api/state").json()["devices"]) == 1
+
+
+def refused(client, host, agent_id, key=None, **extra):
+    with Phone(client, host, agent_id, key, **extra) as phone:
+        assert phone.next("error")["code"] == "login_failed"
+        with pytest.raises(WebSocketDisconnect):
+            phone.socket.receive_json()
+    return True
+
+
+def test_an_invite_works_once_and_for_one_agent(client, host, agent):
+    other = client.post("/api/agents", json={"name": "Other", "connection": "pretend"}).json()["id"]
+    invite = new_invite(client, agent)["invite"]
+    assert refused(client, host, other, invite=invite)
+    key = Key()
+    with Phone(client, host, agent, key, invite=invite) as phone:
+        phone.next("hello")
+    assert refused(client, host, agent, invite=invite)
+    assert refused(client, host, other, key)  # a device only reaches the agent it was added to
+    assert refused(client, host, agent)
+
+
+def test_an_invite_expires(client, host, agent, monkeypatch):
+    invite = new_invite(client, agent)["invite"]
+    later = time.time() + invites.LIFETIME + 1
+    monkeypatch.setattr(invites.time, "time", lambda: later)
+    assert refused(client, host, agent, invite=invite)
+
+
+def test_refuses_a_signature_for_another_server(client, host, agent):
+    key, invite = Key(), new_invite(client, agent)["invite"]
+    with client.websocket_connect("ws://localhost:9000/atlas") as socket:
+        socket.send_json(key.login(socket.receive_json()["nonce"], b"x" * 32, invite=invite))
+        assert socket.receive_json()["code"] == "login_failed"
+
+
+def test_connects_with_the_password(client, host, agent):
+    good = "correct horse battery"
+    assert client.put(f"/api/agents/{agent}/password", json={"password": "short"}).status_code == 422
+    assert client.put(f"/api/agents/{agent}/password", json={"password": good}).status_code == 204
+    assert refused(client, host, agent, password="wrong horse battery")
+    with Phone(client, host, agent, password=good) as phone:
+        phone.next("hello")
+    client.delete(f"/api/agents/{agent}/password")
+    assert refused(client, host, agent, password=good)
+
+
+def test_too_many_wrong_passwords_turn_it_off(client, host, agent, monkeypatch):
+    monkeypatch.setattr(password, "WRONG_PER_DAY", 2)
+    client.put(f"/api/agents/{agent}/password", json={"password": "correct horse battery"})
+    for _ in range(2):
+        refused(client, host, agent, password="wrong horse battery")
+    assert client.get("/api/state").json()["agents"][0]["hasPassword"] is False
+
+
+def test_an_address_is_refused_after_too_many_failed_logins(client, host, agent):
+    for _ in range(10):
+        refused(client, host, agent)
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("ws://localhost:9000/atlas"):
+        pass
+
+
+def test_a_message_gets_a_streamed_reply(client, phone):
+    chat, message = phone.say("Hello there\nsecond line")
+    mine, reply = phone.next("message"), phone.next("message")
+    assert mine["message"]["message_id"] == message and mine["message"]["state"] == "done"
+    assert reply["message"]["reply_to"] == message and reply["message"]["state"] == "writing"
+    listed = phone.next("chats")["changed"][0]
+    assert listed["title"] == "Hello there" and listed["change"] == reply["change"]
+    doing = client.get("/api/state").json()["agents"][0]["reply"]
+    assert doing["chat"] == "Hello there" and doing["device"] == "iPhone"
+    text = ""
+    while (piece := phone.socket.receive_json())["type"] == "token":
+        text += piece["text"]
+    assert piece["type"] == "message_done" and piece["state"] == "done" and "reason" not in piece
+    assert "Hello there" in text
+    assert phone.next("chats")["changed"][0]["change"] == piece["change"]
+    phone.send(type="history_request", conversation_id=chat.upper())
+    history = phone.next("history")
+    assert [m["text"] for m in history["messages"]] == ["Hello there\nsecond line", text]
+    assert history["change"] == piece["change"] and history["has_more"] is False
+
+
+def test_sending_twice_gives_one_reply(phone):
+    chat, message = phone.say("Hi")
+    phone.until("message_done")
+    phone.next("chats")
+    phone.say("Hi", chat, message)
+    again = phone.next("message")
+    assert again["message"]["message_id"] == message and "change" not in again
+    phone.send(type="history_request", conversation_id=chat)
+    assert len(phone.next("history")["messages"]) == 2
+
+
+def test_one_reply_at_a_time_and_cancel(phone, monkeypatch):
+    monkeypatch.setattr("agenteer.agents.pretend.PretendAgent.PER_WORD", 5)
+    chat, _ = phone.say("Hi")
+    phone.next("message")
+    reply = phone.next("message")["message"]["message_id"]
+    phone.say("Hello?", chat)
+    assert phone.until("error")["code"] == "busy"
+    phone.send(type="cancel", conversation_id=chat, message_id=reply)
+    assert phone.next("message_done")["state"] == "stopped"
+    phone.next("chats")
+    phone.say("Again", chat)
+    assert phone.next("message")["message"]["text"] == "Again"
+
+
+def test_history_in_parts(phone):
+    chat = None
+    for number in range(3):
+        chat, _ = phone.say(f"Message {number}", chat)
+        phone.until("message_done")
+        phone.next("chats")
+    phone.send(type="history_request", conversation_id=chat, limit=2)
+    newest = phone.next("history")
+    assert newest["has_more"] and newest["messages"][0]["text"] == "Message 2"
+    phone.send(type="history_request", conversation_id=chat, before=newest["messages"][0]["message_id"])
+    older = phone.next("history")
+    assert not older["has_more"] and len(older["messages"]) == 4
+
+
+def test_rename_and_delete(phone):
+    chat, _ = phone.say("Hi")
+    phone.until("message_done")
+    phone.next("chats")
+    phone.send(type="rename", conversation_id=chat, title="Dinner")
+    assert phone.next("chats")["changed"][0]["title"] == "Dinner"
+    for _ in range(2):  # deleting twice isn't an error
+        phone.send(type="delete", conversation_id=chat)
+        answer = phone.next("chats")
+        assert answer["deleted"] == [chat] and answer["changed"] == []
+    phone.say("Come back", chat)
+    assert phone.next("error")["code"] == "chat_deleted"
+
+
+def test_catches_up_after_being_away(client, host, agent):
+    key = Key()
+    with Phone(client, host, agent, key, invite=new_invite(client, agent)["invite"]) as phone:
+        store, _ = phone.next("hello")["store_id"], phone.next("chats")
+        phone.next("status")
+        first, _ = phone.say("First")
+        phone.until("message_done")
+        change = phone.next("chats")["change"]
+        second, _ = phone.say("Second")
+        phone.until("message_done")
+        phone.next("chats")
+    with Phone(client, host, agent, key, hello={"store_id": store, "last_change": change}) as phone:
+        phone.next("hello")
+        missed = phone.next("chats")
+        assert not missed["complete"] and [chat["conversation_id"] for chat in missed["changed"]] == [second]
+    with Phone(client, host, agent, key, hello={"store_id": str(uuid.uuid4()), "last_change": change}) as phone:
+        phone.next("hello")
+        everything = phone.next("chats")
+        assert everything["complete"] and {c["conversation_id"] for c in everything["changed"]} == {first, second}
+
+
+def test_stopping_the_agent_interrupts_its_reply(client, phone, agent, monkeypatch):
+    monkeypatch.setattr("agenteer.agents.pretend.PretendAgent.PER_WORD", 5)
+    phone.say("Hi")
+    phone.next("message"), phone.next("message"), phone.next("chats")
+    client.post(f"/api/agents/{agent}/stop")
+    assert phone.next("message_done")["state"] == "interrupted"
+    phone.next("chats")
+    assert phone.next("status")["agent_state"] == "offline"
+    phone.say("Hi")
+    assert phone.next("error")["code"] == "agent_unavailable"
+
+
+def test_the_profile_follows_the_server(client, phone, agent):
+    client.patch(f"/api/agents/{agent}", json={"name": "Hermes"})
+    changed = phone.next("agent")["agent"]["metadata"]
+    assert changed["name"] == "Hermes" and changed["address"].endswith("/atlas")
+    photo = b"\xff\xd8\xff" + b"picture" * 100
+    assert client.put(f"/api/agents/{agent}/photo", content=b"not a jpeg").status_code == 422
+    assert client.put(f"/api/agents/{agent}/photo", content=photo + b"x" * 300_000).status_code == 413
+    assert client.put(f"/api/agents/{agent}/photo", content=photo).status_code == 204
+    photo_id = phone.next("agent")["agent"]["metadata"]["photo_id"]
+    phone.send(type="photo_request", photo_id=photo_id)
+    from agenteer.encoding import from_base64url
+
+    assert from_base64url(phone.next("photo")["data"]) == photo
+    client.delete(f"/api/agents/{agent}/photo")
+    assert "photo_id" not in phone.next("agent")["agent"]["metadata"]
+    phone.send(type="photo_request", photo_id=photo_id)
+    assert phone.next("error")["code"] == "not_found"
+
+
+def test_removing_a_device_disconnects_it(client, host, phone, agent):
+    device = client.get("/api/state").json()["devices"][0]
+    assert device["isOnline"] and device["name"] == "iPhone"
+    client.delete(f"/api/devices/{device['id']}")
+    with pytest.raises(WebSocketDisconnect):
+        phone.socket.receive_json()
+    assert refused(client, host, agent, phone.key)
+
+
+def test_removing_an_agent_disconnects_its_devices(client, phone, agent):
+    client.delete(f"/api/agents/{agent}")
+    with pytest.raises(WebSocketDisconnect):
+        while True:
+            phone.socket.receive_json()
+    state = client.get("/api/state").json()
+    assert state["agents"] == [] and state["devices"] == []
+
+
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ({"type": "teleport"}, "unsupported"),
+        ({"type": "user_message", "text": "Hi"}, "bad_request"),
+        ({"type": "history_request", "conversation_id": "not an id"}, "bad_request"),
+        ({"type": "history_request", "conversation_id": str(uuid.uuid4())}, "not_found"),
+        ({"no": "type"}, "bad_request"),
+    ],
+)
+def test_answers_requests_it_cannot_do(phone, message, code):
+    phone.send(**message)
+    assert phone.next("error")["code"] == code
+    phone.say("Still connected")
+    phone.next("message")
+
+
+def test_replies_are_interrupted_by_a_restart(host, tmp_path):
+    from agenteer.chats.store import ChatStore
+
+    store = ChatStore(host.database)
+    agent_id = "a"
+    with host.database as db:
+        db.execute("INSERT INTO agents (id, name, path, connection) VALUES ('a', 'A', 'a', 'pretend')")
+    store.add_exchange(agent_id, "chat", "mine", "reply", "Hi")
+    store.append("reply", "Half an ans")
+    store.interrupt_all()
+    row = store.message("reply")
+    assert row["state"] == "interrupted" and row["text"] == "Half an ans"
