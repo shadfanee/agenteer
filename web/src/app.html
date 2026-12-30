@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Agenteer</title>
+		<link id="favicon" rel="icon" type="image/svg+xml" href="/favicon-light.svg" />
+		<script>
+			// The icon follows the system, not the theme chosen here, because the browser's tabs do too.
+			const systemIsDark = matchMedia('(prefers-color-scheme: dark)');
+			const showFavicon = () => {
+				document.getElementById('favicon').href = `/favicon-${systemIsDark.matches ? 'dark' : 'light'}.svg`;
+			};
+			showFavicon();
+			systemIsDark.addEventListener('change', showFavicon);
+
+			// Applies the saved theme before the first paint, so dark mode doesn't flash white.
+			const mode = localStorage.getItem('mode-watcher-mode') ?? 'system';
+			const isDark = mode === 'dark' || (mode === 'system' && systemIsDark.matches);
+			document.documentElement.classList.toggle('dark', isDark);
+			document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+		</script>
+		%sveltekit.head%
+	</head>
+	<body>
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>
