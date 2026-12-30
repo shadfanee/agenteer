@@ -12,16 +12,24 @@ ID = Annotated[UUID, AfterValidator(str)]  # always lowercase, however it was se
 Binary = Annotated[bytes, BeforeValidator(lambda text: from_base64url(text) if isinstance(text, str) else None)]
 
 
+Exactly32 = Annotated[Binary, Field(min_length=32, max_length=32)]
+
+
+class PasswordProof(BaseModel):
+    nonce: Exactly32
+    proof: Exactly32
+
+
 class Login(BaseModel):
     public_key: Binary
     signature: Binary
     invite: Binary | None = None
-    password: str | None = None
+    password: PasswordProof | None = None
 
 
 class Preview(BaseModel):
     invite: Binary | None = None
-    password: str | None = None
+    password: PasswordProof | None = None
 
 
 class Hello(BaseModel):

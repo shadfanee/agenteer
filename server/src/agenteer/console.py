@@ -50,7 +50,7 @@ def create_console(host: "Host") -> APIRouter:
     async def state() -> dict:
         """Everything the console shows."""
         return {
-            "server": {"address": host.address, "code": host.certificate.code, "port": host.port},
+            "server": {"address": host.address, "port": host.port},
             "agents": [_agent(host, agent) for agent in host.agents.all()],
             "devices": [
                 {

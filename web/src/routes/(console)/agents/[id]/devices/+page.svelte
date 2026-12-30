@@ -59,11 +59,6 @@
 				<dl class="mt-4 grid gap-x-6 gap-y-1 border-t pt-4 sm:grid-cols-[8rem_1fr] sm:gap-y-2">
 					<dt class="text-muted-foreground">Address</dt>
 					<dd class="break-all">{agent.address}</dd>
-					<dt class="text-muted-foreground">Code</dt>
-					<dd>
-						<span class="font-mono">{server.code}</span>
-						<span class="block text-xs text-muted-foreground">Continue in the app only if it shows this same code.</span>
-					</dd>
 				</dl>
 			{/if}
 		</section>

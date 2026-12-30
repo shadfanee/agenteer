@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from agenteer.access import devices
-from agenteer.access.login import log_in, may_preview
+from agenteer.access import devices, login, password
+from agenteer.access.password import Context
 from agenteer.encoding import base64url
 from agenteer.messages import (
     Cancel, Delete, Hello, HistoryRequest, Login, PhotoRequest, Preview, Refused, Rename, UserMessage, parse,
@@ -90,22 +90,24 @@ class Connection:
 
     async def _log_in(self) -> bool:
         """Whether the device was let in, or got the preview it asked for."""
-        nonce = secrets.token_bytes(32)
-        self.send({"type": "challenge", "nonce": base64url(nonce)})
+        database, path = self._host.database, self._socket.path_params["path"].strip("/")
+        context = Context(secrets.token_bytes(32), self._host.certificate.fingerprint)
+        salt = password.salt(database, path)
+        self.send({"type": "challenge", "nonce": base64url(context.nonce), "salt": base64url(salt)})
         try:
             request = await self._receive_only(Login, Preview)
         except Refused:
             return False  # nothing but login_failed is said before the login
-        agent = self._host.agents.find_by_path(self._socket.path_params["path"].strip("/"))
+        agent = self._host.agents.find_by_path(path)
         if not agent:
             return False
-        database = self._host.database
         if isinstance(request, Preview):
-            is_allowed = await may_preview(database, agent["id"], request)
+            extra = login.preview(database, agent["id"], request, context)
+            is_allowed = extra is not None
             if is_allowed:
-                self._send_preview(agent)
+                self._send_preview(agent, extra)
         else:
-            device_id = await log_in(database, agent["id"], request, nonce, self._host.certificate.fingerprint)
+            device_id = login.log_in(database, agent["id"], request, context)
             is_allowed = device_id is not None
             if is_allowed:
                 self.id, self._agent_id = device_id, agent["id"]
@@ -113,9 +115,9 @@ class Connection:
             database.log("A device wasn't let in", agent["id"])
         return is_allowed
 
-    def _send_preview(self, agent) -> None:
+    def _send_preview(self, agent, extra: dict[str, str]) -> None:
         photo = {"photo": base64url(agent["photo"])} if agent["photo"] else {}
-        self.send({"type": "preview", "agent": self._host.profile(agent), **photo})
+        self.send({"type": "preview", "agent": self._host.profile(agent), **photo, **extra})
 
     # After the login
 

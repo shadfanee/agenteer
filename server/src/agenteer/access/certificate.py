@@ -1,6 +1,5 @@
 """The server's own certificate. Devices recognize the server by its fingerprint."""
 
-import base64
 import hashlib
 import os
 from dataclasses import dataclass
@@ -19,12 +18,6 @@ class Certificate:
 
     file: Path
     fingerprint: bytes
-
-    @property
-    def code(self) -> str:
-        """The first 80 bits, for a person to compare, such as 7KQ2-M5XF-4TRB-W3HN."""
-        text = base64.b32encode(self.fingerprint[:10]).decode()
-        return "-".join(text[i : i + 4] for i in range(0, 16, 4))
 
 
 def load_or_create(file: Path) -> Certificate:

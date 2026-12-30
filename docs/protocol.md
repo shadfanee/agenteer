@@ -53,14 +53,14 @@ An invite adds one device to one agent and expires after 10 minutes. If it expir
 ### With the password
 
 1. In the app, the user enters the agent's address, such as `home.example.net:8443/atlas`, and its password. The name comes from the adapter.
-2. The app connects, reads the certificate, disconnects, and shows a code: the first 80 bits of the fingerprint in base32, such as `7KQ2-M5XF-4TRB-W3HN`.
-3. The user compares it with the code the adapter shows on the computer, and confirms. Only then does the app connect again and send the password, to ask for a `preview`. The rest is the same as with an invite.
+2. The app connects and asks for a `preview`. It doesn't know the adapter's fingerprint yet, so it takes the one it sees and lets the password confirm it: both sides prove that they know the password, without sending it. See [Password proofs](#password-proofs).
+3. If the adapter's proof is wrong, the app stops and warns the user. If it's right, the app keeps the fingerprint. The rest is the same as with an invite.
 
 The password:
 
 - has at least 12 characters, and isn't a common password or the agent's name. Symbols and capitals aren't required, because length matters more.
-- is stored only as a salted scrypt hash.
-- is never stored by the app.
+- is never sent, and never stored by the app.
+- is stored by the adapter only as keys made from it, which can check a proof but not make one.
 - works for one agent only.
 - can be changed or turned off on the computer. Devices already added stay added.
 
@@ -74,7 +74,7 @@ The adapter lists each agent's devices, with their name, when it was added and w
 
 ## Connecting
 
-1. The app opens a `wss://` connection to the agent's address, including its path. It accepts the certificate only if it matches the fingerprint. If not, it disconnects before sending anything.
+1. The app opens a `wss://` connection to the agent's address, including its path. It accepts the certificate only if it matches the fingerprint. If not, it disconnects before sending anything. The one exception is a `preview` with a password, where the fingerprint isn't known yet.
 2. The adapter sends `challenge`, and the app answers with `login`, or with `preview` if it only wants to see the agent.
 3. Each side sends `hello`.
 
@@ -85,10 +85,10 @@ This is the same over port forwarding, Tailscale, WireGuard and a home network. 
 ### `challenge` (adapter → app)
 
 ```json
-{"type": "challenge", "nonce": "<32 random bytes>"}
+{"type": "challenge", "nonce": "<32 random bytes>", "salt": "<16 bytes>"}
 ```
 
-A new random value for every connection, so an old login can't be replayed.
+The `nonce` is new for every connection, so an old login can't be replayed. The `salt` is only for passwords. The adapter sends a made-up one if there is no such agent or it has no password, always the same for the same path.
 
 ### `login` (app → adapter)
 
@@ -117,7 +117,35 @@ Adapter:
 - Shows the agent before the device is added. It adds nothing and doesn't use up the invite.
 - The app sends an `invite` or a `password`. If it's wrong or expired, the answer is `login_failed`. A wrong password counts toward the same limits as in a login.
 - `agent` is the same as in `hello`. `photo` is left out if there is none.
+- With a password, the answer also has the adapter's `proof`. The app checks it before it uses anything else in the answer.
+- A `login` with a password comes after a `preview`, so the app knows the fingerprint by then and needs no `proof` in return.
 - The adapter closes the connection after its answer.
+
+### Password proofs
+
+In `preview` and `login`, `password` is this object instead of the password itself:
+
+```json
+{"nonce": "<32 random bytes from the app>", "proof": "<32 bytes>"}
+```
+
+This follows SCRAM-SHA-256 (RFC 5802 and 7677), with the certificate's fingerprint as the channel binding. `+` joins bytes.
+
+```
+slow       = PBKDF2-HMAC-SHA256(password as UTF-8 in form NFC, salt, 600000 rounds, 32 bytes)
+text       = "agent-password-v1" + salt + adapter's nonce + app's nonce + fingerprint
+client key = HMAC-SHA256(slow, "Client Key")
+stored key = SHA256(client key)
+server key = HMAC-SHA256(slow, "Server Key")
+
+app's proof     = client key XOR HMAC-SHA256(stored key, text)
+adapter's proof = HMAC-SHA256(server key, text)
+```
+
+- The app uses the fingerprint it sees on this connection, and the adapter uses its own. A proof passed on by an impostor is wrong, because the impostor has another certificate.
+- The adapter keeps only the salt, the stored key and the server key. It gets the client key back from the proof, and compares its hash with the stored key.
+- The number of rounds is fixed, so nobody can talk the app into a faster hash.
+- An impostor can keep a proof and try passwords against it, so a password has to be hard to guess.
 
 ## Messages
 

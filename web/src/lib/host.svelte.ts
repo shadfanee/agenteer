@@ -42,7 +42,7 @@ export const agents = $state<Agent[]>([]);
 export const devices = $state<Device[]>([]);
 /** Newest first. */
 export const logs = $state<LogEntry[]>([]);
-export const server = $state({ address: '', code: '', port: 0, isLoaded: false, isReachable: true });
+export const server = $state({ address: '', port: 0, isLoaded: false, isReachable: true });
 
 export const isRunning = (agent: Agent) => agent.state !== 'offline';
 export const isComputer = (device: Device) => /mac/i.test(device.name);

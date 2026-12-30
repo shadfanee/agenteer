@@ -4,7 +4,7 @@ import time
 import uuid
 
 import pytest
-from device import Key, read_token
+from device import Key, PasswordProof, read_token
 from starlette.websockets import WebSocketDisconnect
 
 from agenteer.access import invites, password
@@ -34,8 +34,10 @@ class Phone:
 
     def __enter__(self):
         self.socket = self._socket.__enter__()
-        nonce = self.next("challenge")["nonce"]
-        self.send(**self.key.login(nonce, self._host.certificate.fingerprint, **self._extra))
+        challenge, fingerprint = self.next("challenge"), self._host.certificate.fingerprint
+        if "password" in self._extra:
+            self._extra["password"] = PasswordProof(self._extra["password"], challenge, fingerprint).message
+        self.send(**self.key.login(challenge["nonce"], fingerprint, **self._extra))
         self.send(type="hello", version=1, device="iPhone", **self._hello)
         return self
 
@@ -116,12 +118,17 @@ def test_an_invite_expires(client, host, agent, monkeypatch):
     assert refused(client, host, agent, invite=invite)
 
 
-def preview(client, host, agent_id, **extra):
-    """The answer to a preview, after which the connection has to close."""
+def preview(client, host, agent_id, seen=None, **extra):
+    """The answer to a preview, after which the connection has to close. `seen` is the fingerprint the app saw."""
     with client.websocket_connect(path(host, agent_id)) as socket:
-        assert socket.receive_json()["type"] == "challenge"
+        challenge = socket.receive_json()
+        if "password" in extra:
+            proof = PasswordProof(extra["password"], challenge, seen or host.certificate.fingerprint)
+            extra["password"] = proof.message
         socket.send_json({"type": "preview", **extra})
         answer = socket.receive_json()
+        if "password" in extra and answer["type"] == "preview":
+            assert answer.pop("proof") == proof.expected
         with pytest.raises(WebSocketDisconnect):
             socket.receive_json()
     return answer
@@ -163,6 +170,46 @@ def test_guessing_passwords_with_previews_is_limited(client, host, agent, monkey
         preview(client, host, agent)
     with pytest.raises(WebSocketDisconnect), client.websocket_connect(path(host, agent)):
         pass
+
+
+def test_a_password_proof_only_works_for_the_server_and_connection_it_was_made_for(client, host, agent):
+    good = "correct horse bättery"
+    client.put(f"/api/agents/{agent}/password", json={"password": good})
+    assert preview(client, host, agent, password=good)["type"] == "preview"
+    assert preview(client, host, agent, seen=b"x" * 32, password=good)["code"] == "login_failed"  # passed on by an impostor
+    with client.websocket_connect(path(host, agent)) as socket:
+        proof = PasswordProof(good, socket.receive_json(), host.certificate.fingerprint).message
+    with client.websocket_connect(path(host, agent)) as socket:  # recorded and tried again
+        socket.receive_json()
+        socket.send_json({"type": "preview", "password": proof})
+        assert socket.receive_json()["code"] == "login_failed"
+
+
+def test_what_is_kept_is_not_enough_to_make_a_proof(client, host, agent):
+    client.put(f"/api/agents/{agent}/password", json={"password": "correct horse battery"})
+    kept = host.agents.find(agent)["password_hash"]
+    assert "horse" not in kept
+    for part in kept.split("."):
+        assert preview(client, host, agent, password=part)["code"] == "login_failed"
+
+
+def test_strangers_cannot_tell_which_agents_exist(client, host, agent):
+    def salt(at):
+        with client.websocket_connect(f"ws://localhost:9000/{at}") as socket:
+            return socket.receive_json()["salt"]
+
+    client.put(f"/api/agents/{agent}/password", json={"password": "correct horse battery"})
+    assert salt("atlas") == salt("atlas") and salt("nobody") == salt("nobody") != salt("atlas")
+    assert len(salt("nobody")) == len(salt("atlas"))
+
+
+@pytest.mark.parametrize("bad", ["text", {}, {"nonce": "AA", "proof": "AA"}, {"nonce": "A" * 43, "proof": "A" * 40}])
+def test_refuses_broken_password_proofs(client, host, agent, bad):
+    client.put(f"/api/agents/{agent}/password", json={"password": "correct horse battery"})
+    with client.websocket_connect(path(host, agent)) as socket:
+        socket.receive_json()
+        socket.send_json({"type": "preview", "password": bad})
+        assert socket.receive_json()["code"] == "login_failed"
 
 
 def test_refuses_a_signature_for_another_server(client, host, agent):

@@ -78,7 +78,7 @@
 					</Button>
 				</div>
 				<p id="device-password-help" aria-live="polite" class={['text-xs', problem ? 'text-destructive' : 'text-muted-foreground']}>
-					{problem || `At least ${shortest} characters. Longer is safer than symbols.`}
+					{problem || `At least ${shortest} characters. A suggested one is the safest, because nobody can guess it.`}
 				</p>
 			</div>
 			<Dialog.Footer class="sm:justify-between">

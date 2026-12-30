@@ -8,34 +8,37 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from agenteer.access import devices, invites, password
+from agenteer.access.password import Context
 from agenteer.database import Database
+from agenteer.encoding import base64url
 from agenteer.messages import Login, Preview
 
 PURPOSE = b"agent-login-v1"
 
 
-async def log_in(database: Database, agent_id: str, login: Login, nonce: bytes, fingerprint: bytes) -> str | None:
+def log_in(database: Database, agent_id: str, login: Login, context: Context) -> str | None:
     """Returns the device's ID, or None if it isn't let in. Adds the device if it has a good invite or password."""
-    if not _signed(login, PURPOSE + nonce + fingerprint):
+    if not _signed(login, PURPOSE + context.nonce + context.fingerprint):
         return None
     if known := devices.find(database, agent_id, login.public_key):
         return known
     if login.invite is not None:
         may_join = invites.use(database, agent_id, login.invite)
     elif login.password is not None:
-        may_join = await password.is_right(database, agent_id, login.password)
+        may_join = password.check(database, agent_id, login.password, context) is not None
     else:
         may_join = False
     return devices.add(database, agent_id, login.public_key) if may_join else None
 
 
-async def may_preview(database: Database, agent_id: str, preview: Preview) -> bool:
-    """Whether it has a good invite or password. Adds no device, and a wrong password counts like in a login."""
-    if preview.invite is not None:
-        return invites.is_good(database, agent_id, preview.invite)
-    if preview.password is not None:
-        return await password.is_right(database, agent_id, preview.password)
-    return False
+def preview(database: Database, agent_id: str, request: Preview, context: Context) -> dict[str, str] | None:
+    """What to add to the preview, or None if it isn't allowed. Adds no device, and a wrong password counts like in a login."""
+    if request.invite is not None:
+        return {} if invites.is_good(database, agent_id, request.invite) else None
+    if request.password is not None:
+        proof = password.check(database, agent_id, request.password, context)
+        return {"proof": base64url(proof)} if proof else None
+    return None
 
 
 def _signed(login: Login, text: bytes) -> bool:
