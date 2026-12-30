@@ -8,36 +8,51 @@ iPhone / Mac app  ⇄  encrypted WebSocket  ⇄  adapter  ⇄  agent
 
 **The adapter is the source of truth.** It stores every chat until the user deletes it. A device keeps a copy of some of it, and the adapter's version always wins.
 
+**An adapter can have several agents.** To a device each one is separate: it's added by itself, has its own key and its own connection, and that connection reaches only that agent. In the rest of this document, "the agent" is the one the connection is for.
+
+## Who decides what
+
+| Set in the adapter, the same on every device | Set on each device, and never sent |
+| --- | --- |
+| The agent's `id`, name, address and photo | Its color, and whether it's the default agent |
+| | Its picture: the adapter's photo, the device's own photo, or an icon |
+
+The `id` and the address never change when the agent is renamed.
+
 ## Setting up the adapter
 
 This happens once, on the computer. The first time it starts, the adapter:
 
 1. makes its own certificate, valid for 20 years. If it's lost, every device has to be set up again.
 2. asks for the address devices will use, such as `home.example.net:8443`.
-3. asks for a password, and suggests a strong random one. Skipping this turns password login off.
+
+Agents are added in the adapter's web console. That's also where an agent gets its photo and its password. Without a password, it can only be added with an invite.
 
 ## Adding a device
 
-This happens once per device, in one of two ways. Both end the same: the adapter knows the device's key, and the app knows the adapter's fingerprint. The invite or password isn't needed again.
+This happens once per agent and device, in one of two ways. Both end the same: the adapter knows the device's key, and the app knows the adapter's fingerprint. The invite or password isn't needed again.
 
 The **fingerprint** is the SHA-256 hash of the adapter's certificate (DER).
 
 ### With an invite
 
-1. On the computer, the user asks the adapter to add a device. It shows a token, as a QR code and as text.
-2. In the app, the user scans the code or pastes the text. There is nothing else to enter.
+1. On the computer, the user opens the agent and asks for a QR code. The adapter shows a token, as a code and as text.
+2. In the app, the user scans the code or pastes the text. It fills in the name and address, which can't be edited.
+3. The user chooses the picture, the color and whether it's the default agent, then taps Save. Only then does the app connect. It keeps the agent only if that works.
 
 The token is this JSON, encoded as base64url:
 
 ```json
-{"version": 1, "agent": "Atlas", "address": "home.example.net:8443", "invite": "<32 random bytes>", "fingerprint": "<fingerprint>"}
+{"version": 1, "id": "<agent uuid>", "metadata": {"name": "Atlas", "address": "home.example.net:8443/atlas"}, "invite": "<32 random bytes>", "fingerprint": "<fingerprint>"}
 ```
 
-An invite adds one device and expires after 10 minutes. The adapter stores only its SHA-256 hash.
+The address ends with the agent's own path. If the app already has an agent with this `id`, it updates that one and keeps its picture and color.
+
+An invite adds one device to one agent and expires after 10 minutes. If it expires while the user is still choosing a picture, the app asks for a new code and keeps their choices. The adapter stores only its SHA-256 hash.
 
 ### With the password
 
-1. In the app, the user enters the address and the password.
+1. In the app, the user enters the agent's address, such as `home.example.net:8443/atlas`, and its password. The name comes from the adapter.
 2. The app connects, reads the certificate, disconnects, and shows a code: the first 80 bits of the fingerprint in base32, such as `7KQ2-M5XF-4TRB-W3HN`.
 3. The user compares it with the code the adapter shows on the computer, and confirms. Only then does the app connect again and send the password.
 
@@ -46,19 +61,20 @@ The password:
 - has at least 12 characters, and isn't a common password or the agent's name. Symbols and capitals aren't required, because length matters more.
 - is stored only as a salted scrypt hash.
 - is never stored by the app.
+- works for one agent only.
 - can be changed or turned off on the computer. Devices already added stay added.
 
-After 50 wrong passwords in a day, from anywhere, password login turns off until the user turns it on again on the computer. Devices already added aren't affected.
+After 50 wrong passwords for an agent in a day, from anywhere, its password login turns off until the user turns it on again on the computer. Devices already added aren't affected.
 
 ### Device keys
 
-Each device makes its own P-256 key pair. The private key is made in the Secure Enclave and can't leave it. The adapter stores the public key, which is of no use to a thief. Hardware IDs aren't used, because anyone can claim to have one.
+Each device makes a P-256 key pair for each agent. The private key is made in the Secure Enclave and can't leave it. The adapter stores the public key, which is of no use to a thief. Hardware IDs aren't used, because anyone can claim to have one.
 
-The adapter lists each device's name, when it was added and when it last connected. Removing a device deletes its public key and disconnects it at once.
+The adapter lists each agent's devices, with their name, when it was added and when it last connected. Removing a device deletes its public key and disconnects it at once.
 
 ## Connecting
 
-1. The app opens a `wss://` connection. It accepts the certificate only if it matches the fingerprint. If not, it disconnects before sending anything.
+1. The app opens a `wss://` connection to the agent's address, including its path. It accepts the certificate only if it matches the fingerprint. If not, it disconnects before sending anything.
 2. The adapter sends `challenge`, and the app answers with `login`.
 3. Each side sends `hello`.
 
@@ -82,14 +98,14 @@ A new random value for every connection, so an old login can't be replayed.
 
 - `signature` is an ECDSA signature (SHA-256, DER) of the text `agent-login-v1`, then the nonce, then the fingerprint, as raw bytes. Including the fingerprint stops an impostor from passing the login on.
 - `public_key` is in X9.63 form. Binary values are base64url without padding.
-- `invite` or `password` is sent only when adding the device. If the adapter already knows the key, it ignores them, so the app can safely try again if the connection drops while it's being added.
+- `invite` or `password` is sent only when adding the device. The key, invite or password has to belong to the agent in the address. If the adapter already knows the key, it ignores them, so the app can safely try again if the connection drops while it's being added.
 
 ## Messages
 
 - JSON objects sent as WebSocket text frames, one object per frame, up to 1 MB.
 - Every message has a `type`.
-- IDs are random UUID strings. The app makes `conversation_id` and the ID of the user's messages. The adapter makes the ID of replies.
-- Dates are ISO 8601 in UTC, set by the adapter.
+- IDs are random UUID strings. The adapter accepts capitals and always sends lowercase. The app makes `conversation_id` and the ID of the user's messages. The adapter makes the ID of replies.
+- Dates are ISO 8601 in UTC, in whole seconds, set by the adapter. The order of messages is the order they're sent in, not their dates.
 
 ### `hello` (both ways, first after the login)
 
@@ -102,14 +118,42 @@ App:
 Adapter:
 
 ```json
-{"type": "hello", "version": 1, "agent": "Atlas", "store_id": "<uuid>", "features": {"cancel": true}}
+{"type": "hello", "version": 1, "agent": {"id": "<uuid>", "metadata": {"name": "Atlas", "address": "home.example.net:8443/atlas", "photo_id": "<id>"}}, "store_id": "<uuid>", "features": {"cancel": true}}
 ```
+
+- `agent` is the agent's profile, in the same shape as in the token. `photo_id` is left out if it has no photo, and is different for every photo.
 
 - `store_id` identifies the adapter's database. `last_change` is the last change the device knows about. A new device leaves both out.
 - An optional feature is used only if both sides list it as `true`.
 - If the adapter can't work with the app's version, it answers with the `unsupported_version` error and closes the connection.
 
 After its `hello`, the adapter sends `chats`, then `status`.
+
+## The agent's profile
+
+### `agent` (adapter → app)
+
+```json
+{"type": "agent", "agent": {"id": "<uuid>", "metadata": {"name": "Atlas", "address": "home.example.net:8443/atlas", "photo_id": "<id>"}}}
+```
+
+The profile has changed. It's the same object as in `hello`. Its `metadata` replaces the device's completely, and nothing the user chose on the device is in it.
+
+### `photo_request` (app → adapter)
+
+```json
+{"type": "photo_request", "photo_id": "<id>"}
+```
+
+Sent when the device doesn't have the photo with this `photo_id`.
+
+### `photo` (adapter → app)
+
+```json
+{"type": "photo", "photo_id": "<id>", "data": "<JPEG>"}
+```
+
+The answer, or a `not_found` error if the photo has been replaced. `data` is at most 300 KB before encoding.
 
 ## Chats
 
@@ -170,16 +214,16 @@ Deletes the chat for good and stops a reply in progress. Answered with `chats`. 
 
 - If the adapter doesn't know the `conversation_id`, it creates the chat. The title is the first line of the message, up to 60 characters.
 - The adapter saves the message, then sends it to every device as `message`. Only then does the app treat it as sent.
-- If the app can't tell whether a message arrived, it sends it again with the same `message_id`. The adapter then answers with the saved one and starts no second reply.
-- `text` can't be empty. A chat has one reply at a time.
+- If the app can't tell whether a message arrived, it sends it again with the same `message_id`. The adapter then answers with the saved one and starts no second reply. That answer has no `change`, so the app loads the chat again and gets the reply too.
+- `text` can't be empty, and has at most 100,000 characters. A chat has one reply at a time.
 
 ### `message` (adapter → app)
 
 ```json
-{"type": "message", "conversation_id": "<uuid>", "message": {"message_id": "<uuid>", "sender": "agent", "reply_to": "<message uuid>", "text": "", "date": "2026-12-29T18:00:01Z", "state": "writing"}}
+{"type": "message", "conversation_id": "<uuid>", "change": 46, "message": {"message_id": "<uuid>", "sender": "agent", "reply_to": "<message uuid>", "text": "", "date": "2026-12-29T18:00:01Z", "state": "writing"}}
 ```
 
-A new message in a chat, from any device or from the agent. A reply starts as an empty `message` with the state `writing`.
+A new message in a chat, from any device or from the agent. `change` is the chat's new number: a device whose copy was up to date still is, and doesn't load the chat again. A reply starts as an empty `message` with the state `writing`.
 
 | State | Meaning |
 | --- | --- |
@@ -202,7 +246,7 @@ The next piece of a reply, in order. A device ignores tokens for a message it do
 ### `message_done` (adapter → app)
 
 ```json
-{"type": "message_done", "conversation_id": "<uuid>", "message_id": "<uuid>", "state": "done", "reason": "Atlas took too long."}
+{"type": "message_done", "conversation_id": "<uuid>", "message_id": "<uuid>", "change": 47, "state": "done", "reason": "Atlas took too long."}
 ```
 
 The reply has ended. `reason` is present only if it didn't end with `done`, and can be shown to the user.
@@ -265,6 +309,7 @@ Plain text to show the user, for anything the app has no screen for. `conversati
 
 ## What a device keeps
 
+- The agent's profile and photo.
 - The whole list of chats.
 - The newest 100 messages of the 50 most recently opened chats. Older messages load as the user scrolls up, and aren't kept.
 
