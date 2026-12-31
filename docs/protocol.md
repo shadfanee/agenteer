@@ -70,7 +70,7 @@ After 50 wrong passwords for an agent in a day, from anywhere, its password logi
 
 Each device makes a P-256 key pair for each agent. The private key is made in the Secure Enclave and can't leave it. The adapter stores the public key, which is of no use to a thief. Hardware IDs aren't used, because anyone can claim to have one.
 
-The adapter lists each agent's devices, with their name, when it was added and when it last connected. Removing a device deletes its public key and disconnects it at once.
+The adapter lists each agent's devices, with their name, when it was added and when it last connected. Removing a device deletes its public key and disconnects it at once. The device isn't told why: it finds out when its next login is refused, whether that's a second later or when the app is opened the next time.
 
 ## Connecting
 
@@ -349,7 +349,7 @@ Plain text to show the user, for anything the app has no screen for. `conversati
 ## When the connection breaks
 
 - Both sides send a WebSocket ping every 20 seconds. If nothing comes back within 10 seconds, the connection counts as broken.
-- The app tries again after 1, 2, 4, 8 and 16 seconds, then every 30. It tries at once when it's opened or the network returns. After `login_failed` or a wrong fingerprint, it stops and tells the user instead.
+- The app tries again after 1, 2, 4, 8 and 16 seconds, then every 30. It tries at once when it's opened or the network returns. After a wrong fingerprint, it stops and tells the user instead. After `login_failed`, this device was removed: the app deletes the agent and its chats from the device, and tells the user.
 - A reply continues on the computer while no device is connected.
 - While disconnected, chats on the device can be read. Sending, renaming and deleting aren't possible, and nothing is queued for later.
 - If the adapter restarts, replies that were being written become `interrupted`.
