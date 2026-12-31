@@ -159,13 +159,13 @@ adapter's proof = HMAC-SHA256(server key, text)
 App:
 
 ```json
-{"type": "hello", "version": 1, "device": "iPhone", "store_id": "<uuid>", "last_change": 42, "features": {"cancel": true}}
+{"type": "hello", "version": 1, "device": "iPhone", "store_id": "<uuid>", "last_change": 42, "features": {"cancel": true, "retry": true, "pin": true}}
 ```
 
 Adapter:
 
 ```json
-{"type": "hello", "version": 1, "agent": {"id": "<uuid>", "metadata": {"name": "Atlas", "address": "home.example.net:8443/atlas", "photo_id": "<id>"}}, "store_id": "<uuid>", "features": {"cancel": true}}
+{"type": "hello", "version": 1, "agent": {"id": "<uuid>", "metadata": {"name": "Atlas", "address": "home.example.net:8443/atlas", "photo_id": "<id>"}}, "store_id": "<uuid>", "features": {"cancel": true, "retry": true, "pin": true}}
 ```
 
 - `agent` is the agent's profile, in the same shape as in the token. `photo_id` is left out if it has no photo, and is different for every photo.
@@ -207,10 +207,10 @@ The answer, or a `not_found` error if the photo has been replaced. `data` is at 
 ### `chats` (adapter → app)
 
 ```json
-{"type": "chats", "change": 45, "complete": false, "changed": [{"conversation_id": "<uuid>", "title": "Dinner ideas", "created": "2026-12-29T18:00:00Z", "last_used": "2026-12-29T18:05:00Z", "change": 45}], "deleted": ["<uuid>"]}
+{"type": "chats", "change": 45, "complete": false, "changed": [{"conversation_id": "<uuid>", "title": "Dinner ideas", "created": "2026-12-29T18:00:00Z", "last_used": "2026-12-29T18:05:00Z", "is_pinned": false, "change": 45}], "deleted": ["<uuid>"]}
 ```
 
-The adapter numbers every change to a chat: a new message, a finished reply, a new title or a deletion. This message brings the device's list up to date. It's sent:
+The adapter numbers every change to a chat: a new message, a finished reply, a new title, pinning or a deletion. This message brings the device's list up to date. It's sent:
 
 - after `hello`, with everything after the device's `last_change`
 - to every connected device, whenever something changes
@@ -242,6 +242,14 @@ The answer, oldest message first. `before` is repeated from the request. Fewer m
 ```
 
 Answered with `chats`. If two devices rename the same chat, the last one wins.
+
+### `pin` (app → adapter, optional feature: `pin`)
+
+```json
+{"type": "pin", "conversation_id": "<uuid>", "is_pinned": true}
+```
+
+Keeps a chat at the top of the list on every device, or stops that. Answered with `chats`.
 
 ### `delete` (app → adapter)
 
@@ -307,6 +315,14 @@ The reply has ended. `reason` is present only if it didn't end with `done`, and 
 ```
 
 Stops a reply. Does nothing if it has already ended.
+
+### `retry` (app → adapter, optional feature: `retry`)
+
+```json
+{"type": "retry", "conversation_id": "<uuid>", "message_id": "<uuid>"}
+```
+
+Has the agent answer the same question again. `message_id` is the reply to replace, which must be the chat's last message. The adapter empties it and sends it to every device as `message`, with the same `message_id` and the state `writing`. The new reply then follows as usual. The old text is gone. A device that gets a `message` it already has replaces its copy.
 
 ## Status and problems
 

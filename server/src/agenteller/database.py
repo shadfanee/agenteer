@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS chats (
     created TEXT NOT NULL,
     last_used TEXT NOT NULL,
     change INTEGER NOT NULL,
-    is_deleted INTEGER NOT NULL DEFAULT 0
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    is_pinned INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE TABLE IF NOT EXISTS messages (
     position INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -88,6 +89,8 @@ class Database:
                 self._add_log_details()
             if not self._has_column("devices", "ip"):
                 self.connection.execute("ALTER TABLE devices ADD COLUMN ip TEXT NOT NULL DEFAULT ''")
+            if not self._has_column("chats", "is_pinned"):
+                self.connection.execute("ALTER TABLE chats ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
             # Passwords kept in the older form can't be used anymore and have to be set again.
             self.connection.execute("UPDATE agents SET password_hash = NULL WHERE password_hash NOT LIKE '%.%.%'")
             self.connection.execute("INSERT OR IGNORE INTO meta VALUES ('store_id', ?), ('change', 0)", [str(uuid.uuid4())])

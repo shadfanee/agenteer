@@ -11,7 +11,7 @@ from typing import Protocol
 from agenteller.agents.agent import Agent
 from agenteller.agents.registry import Agents
 from agenteller.chats.store import ChatStore, to_message
-from agenteller.messages import Cancel, Delete, HistoryRequest, Refused, Rename, UserMessage
+from agenteller.messages import Cancel, Delete, HistoryRequest, Pin, Refused, Rename, Retry, UserMessage
 
 LONGEST_REPLY = 200_000  # characters
 log = logging.getLogger(__name__)
@@ -92,22 +92,27 @@ class Chats:
             return
         if not message.text.strip():
             raise Refused("bad_request", "The message is empty.", **ids)
-        agent = self._agents.running(agent_id)
-        if not agent or agent.state == "offline":
-            raise Refused("agent_unavailable", "The agent isn't running.", **ids)
-        if message.conversation_id in self._replies:
-            raise Refused("busy", f"{agent.name} is still answering.", **ids)
+        agent = self._free_agent(agent_id, ids)
 
         reply_id = str(uuid.uuid4())
         changes = self._store.add_exchange(agent_id, message.conversation_id, message.message_id, reply_id, message.text)
-        title = self._store.find(message.conversation_id)["title"]
-        reply = Reply(reply_id, agent_id, message.conversation_id, title, device.name)
-        self._replies[reply.chat_id] = reply
         for message_id, change in zip((message.message_id, reply_id), changes, strict=True):
-            self._devices.send(agent_id, self._message(reply.chat_id, self._store.message(message_id), change))
+            self._send_message(agent_id, message_id, change)
         self._send_changes(agent_id, changes[0] - 1)
-        reply.task = asyncio.create_task(self._write(agent, reply, message.text))
-        reply.task.add_done_callback(lambda task: self._written(reply, task))
+        self._start(agent, agent_id, message.conversation_id, reply_id, message.text, device)
+
+    def retry(self, agent_id: str, device: Device, request: Retry) -> None:
+        """Has the last reply written again, in place of the old one."""
+        ids = {"conversation_id": request.conversation_id, "message_id": request.message_id}
+        chat = self._chat(agent_id, request.conversation_id)
+        agent = self._free_agent(agent_id, ids)
+        last = self._store.last_message(chat["id"])
+        if not last or last["id"] != request.message_id or last["sender"] != "agent" or not last["reply_to"]:
+            raise Refused("bad_request", "Only the last reply can be written again.", **ids)
+        change = self._store.restart(chat["id"], last["id"])
+        self._send_message(agent_id, last["id"], change)
+        self._send_changes(agent_id, change - 1)
+        self._start(agent, agent_id, chat["id"], last["id"], self._store.message(last["reply_to"])["text"], device)
 
     def history(self, agent_id: str, request: HistoryRequest) -> dict:
         answer = self._store.history(self._chat(agent_id, request.conversation_id), request.before, request.limit)
@@ -118,6 +123,11 @@ class Chats:
     def rename(self, agent_id: str, request: Rename) -> None:
         chat = self._chat(agent_id, request.conversation_id)
         self._store.rename(chat["id"], request.title)
+        self._send_changes(agent_id, chat["change"])
+
+    def pin(self, agent_id: str, request: Pin) -> None:
+        chat = self._chat(agent_id, request.conversation_id)
+        self._store.pin(chat["id"], request.is_pinned)
         self._send_changes(agent_id, chat["change"])
 
     def delete(self, agent_id: str, request: Delete) -> None:
@@ -148,7 +158,21 @@ class Chats:
             raise Refused("chat_deleted", "This chat was deleted.", conversation_id=chat_id)
         return chat
 
+    def _free_agent(self, agent_id: str, ids: dict) -> Agent:
+        agent = self._agents.running(agent_id)
+        if not agent or agent.state == "offline":
+            raise Refused("agent_unavailable", "The agent isn't running.", **ids)
+        if ids["conversation_id"] in self._replies:
+            raise Refused("busy", f"{agent.name} is still answering.", **ids)
+        return agent
+
     # Replies
+
+    def _start(self, agent: Agent, agent_id: str, chat_id: str, reply_id: str, text: str, device: Device) -> None:
+        reply = Reply(reply_id, agent_id, chat_id, self._store.find(chat_id)["title"], device.name)
+        self._replies[chat_id] = reply
+        reply.task = asyncio.create_task(self._write(agent, reply, text))
+        reply.task.add_done_callback(lambda task: self._written(reply, task))
 
     def interrupt(self, agent_id: str | None = None) -> None:
         """Ends an agent's replies, or everyone's, because the agent or the server is stopping."""
@@ -199,8 +223,10 @@ class Chats:
 
     # Telling the devices
 
-    def _message(self, chat_id: str, row, change: int) -> dict:
-        return {"type": "message", "conversation_id": chat_id, "change": change, "message": to_message(row)}
+    def _send_message(self, agent_id: str, message_id: str, change: int) -> None:
+        row = self._store.message(message_id)
+        message = {"type": "message", "conversation_id": row["chat_id"], "change": change, "message": to_message(row)}
+        self._devices.send(agent_id, message)
 
     def _send_changes(self, agent_id: str, after: int) -> None:
         self._devices.send(agent_id, self._store.changes(agent_id, after))

@@ -13,7 +13,7 @@ from agenteller.access.login import NotLetIn
 from agenteller.access.password import Context
 from agenteller.encoding import base64url
 from agenteller.messages import (
-    Cancel, Delete, Hello, HistoryRequest, Login, PhotoRequest, Preview, Refused, Rename, UserMessage, parse,
+    Cancel, Delete, Hello, HistoryRequest, Login, PhotoRequest, Pin, Preview, Refused, Rename, Retry, UserMessage, parse,
 )  # fmt: skip
 
 if TYPE_CHECKING:
@@ -147,7 +147,7 @@ class Connection:
                 "version": VERSION,
                 "agent": host.profile(agent),
                 "store_id": store_id,
-                "features": {"cancel": True},
+                "features": {"cancel": True, "retry": True, "pin": True},
             }
         )
         self.send(host.chats.changes(self._agent_id, hello.last_change if knows_this_store else None))
@@ -175,10 +175,14 @@ class Connection:
                 self.send(chats.history(agent_id, message))
             case Rename():
                 chats.rename(agent_id, message)
+            case Pin():
+                chats.pin(agent_id, message)
             case Delete():
                 chats.delete(agent_id, message)
             case Cancel():
                 chats.cancel(agent_id, message)
+            case Retry():
+                chats.retry(agent_id, self, message)
             case PhotoRequest():
                 self._send_photo(message.photo_id)
             case _:

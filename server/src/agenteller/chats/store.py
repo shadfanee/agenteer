@@ -35,6 +35,17 @@ class ChatStore:
             db.execute(insert, [reply_id, chat_id, "agent", message_id, "", date, "writing"])
         return first, second
 
+    def last_message(self, chat_id: str) -> sqlite3.Row | None:
+        return self._database.one("SELECT * FROM messages WHERE chat_id = ? ORDER BY position DESC LIMIT 1", chat_id)
+
+    def restart(self, chat_id: str, reply_id: str) -> int:
+        """Empties a reply, to be written again."""
+        date = now()
+        with self._database as db:
+            db.execute("UPDATE messages SET text = '', state = 'writing', date = ? WHERE id = ?", [date, reply_id])
+            db.execute("UPDATE chats SET last_used = ? WHERE id = ?", [date, chat_id])
+            return self._touch(db, chat_id)
+
     def append(self, message_id: str, text: str) -> None:
         with self._database as db:
             db.execute("UPDATE messages SET text = text || ? WHERE id = ?", [text, message_id])
@@ -52,6 +63,11 @@ class ChatStore:
     def rename(self, chat_id: str, title: str) -> None:
         with self._database as db:
             db.execute("UPDATE chats SET title = ? WHERE id = ?", [title, chat_id])
+            self._touch(db, chat_id)
+
+    def pin(self, chat_id: str, is_pinned: bool) -> None:
+        with self._database as db:
+            db.execute("UPDATE chats SET is_pinned = ? WHERE id = ?", [is_pinned, chat_id])
             self._touch(db, chat_id)
 
     def delete(self, chat_id: str) -> None:
@@ -83,6 +99,7 @@ class ChatStore:
                     "title": row["title"],
                     "created": row["created"],
                     "last_used": row["last_used"],
+                    "is_pinned": bool(row["is_pinned"]),
                     "change": row["change"],
                 }
                 for row in rows

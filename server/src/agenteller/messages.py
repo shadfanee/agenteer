@@ -54,6 +54,11 @@ class Rename(BaseModel):
     title: str = Field(min_length=1, max_length=200)
 
 
+class Pin(BaseModel):
+    conversation_id: ID
+    is_pinned: bool
+
+
 class Delete(BaseModel):
     conversation_id: ID
 
@@ -69,6 +74,11 @@ class Cancel(BaseModel):
     message_id: ID
 
 
+class Retry(BaseModel):
+    conversation_id: ID
+    message_id: ID
+
+
 TYPES: dict[str, type[BaseModel]] = {
     "login": Login,
     "preview": Preview,
@@ -76,9 +86,11 @@ TYPES: dict[str, type[BaseModel]] = {
     "photo_request": PhotoRequest,
     "history_request": HistoryRequest,
     "rename": Rename,
+    "pin": Pin,
     "delete": Delete,
     "user_message": UserMessage,
     "cancel": Cancel,
+    "retry": Retry,
 }
 
 

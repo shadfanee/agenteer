@@ -8,6 +8,7 @@ from device import Key, PasswordProof, read_token
 from starlette.websockets import WebSocketDisconnect
 
 from agenteller.access import devices, invites, password
+from agenteller.chats.store import ChatStore
 from agenteller.database import Database
 from agenteller.encoding import from_base64url
 
@@ -292,6 +293,30 @@ def test_one_reply_at_a_time_and_cancel(phone, monkeypatch):
     assert phone.next("message")["message"]["text"] == "Again"
 
 
+def test_retry_replaces_the_last_reply(phone):
+    chat, _ = phone.say("Hi")
+    first = phone.until("message_done")["message_id"]
+    phone.next("chats")
+    phone.say("More", chat)
+    reply = phone.until("message_done")["message_id"]
+    phone.next("chats")
+
+    phone.send(type="retry", conversation_id=chat, message_id=first)
+    assert phone.next("error")["code"] == "bad_request"
+
+    phone.send(type="retry", conversation_id=chat, message_id=reply)
+    emptied = phone.next("message")["message"]
+    assert (emptied["message_id"], emptied["text"], emptied["state"]) == (reply, "", "writing")
+    phone.send(type="retry", conversation_id=chat, message_id=reply)
+    assert phone.until("error")["code"] == "busy"
+    assert phone.until("message_done")["message_id"] == reply
+
+    phone.send(type="history_request", conversation_id=chat)
+    messages = phone.until("history")["messages"]
+    assert [message["sender"] for message in messages] == ["user", "agent", "user", "agent"]
+    assert messages[-1]["state"] == "done" and "More" in messages[-1]["text"]
+
+
 def test_history_in_parts(phone):
     chat = None
     for number in range(3):
@@ -318,6 +343,27 @@ def test_rename_and_delete(phone):
         assert answer["deleted"] == [chat] and answer["changed"] == []
     phone.say("Come back", chat)
     assert phone.next("error")["code"] == "chat_deleted"
+
+
+def test_pin(phone):
+    chat, _ = phone.say("Hi")
+    phone.until("message_done")
+    assert phone.next("chats")["changed"][0]["is_pinned"] is False
+    for is_pinned in (True, False):
+        phone.send(type="pin", conversation_id=chat, is_pinned=is_pinned)
+        assert phone.next("chats")["changed"][0]["is_pinned"] is is_pinned
+
+
+def test_chats_from_before_pinning(tmp_path):
+    old = Database(tmp_path / "old.db")
+    old.connection.execute("INSERT INTO agents (id, name, path, connection) VALUES ('a', 'Atlas', 'atlas', 'pretend')")
+    old.connection.execute("ALTER TABLE chats DROP COLUMN is_pinned")
+    old.connection.execute(
+        "INSERT INTO chats (id, agent_id, title, created, last_used, change) VALUES ('c', 'a', 'Old', '', '', 1)"
+    )
+    old.connection.commit()
+    old.connection.close()
+    assert ChatStore(Database(tmp_path / "old.db")).changes("a", None)["changed"][0]["is_pinned"] is False
 
 
 def test_catches_up_after_being_away(client, host, agent):
@@ -406,8 +452,6 @@ def test_answers_requests_it_cannot_do(phone, message, code):
 
 
 def test_replies_are_interrupted_by_a_restart(host, tmp_path):
-    from agenteller.chats.store import ChatStore
-
     store = ChatStore(host.database)
     agent_id = "a"
     with host.database as db:
