@@ -62,7 +62,7 @@ The password:
 - is never sent, and never stored by the app.
 - is stored by the adapter only as keys made from it, which can check a proof but not make one.
 - works for one agent only.
-- can be changed or turned off on the computer. Devices already added stay added.
+- can be changed or turned off on the computer, for one agent or for all of them. Devices already added stay added.
 
 After 50 wrong passwords for an agent in a day, from anywhere, its password login turns off until the user turns it on again on the computer. Devices already added aren't affected.
 
@@ -78,7 +78,9 @@ The adapter lists each agent's devices, with their name, when it was added and w
 2. The adapter sends `challenge`, and the app answers with `login`, or with `preview` if it only wants to see the agent.
 3. Each side sends `hello`.
 
-Until the login succeeds, the adapter sends nothing but the challenge, a `preview` or a `login_failed` error, and closes the connection after 10 seconds. After 10 failed logins or previews from one address, it refuses that address for 10 minutes.
+Until the login succeeds, the adapter sends nothing but the challenge, a `preview` or a `login_failed` error, and closes the connection 10 seconds after it was opened. After 10 failed logins or previews from one address, it answers every invite and password from there with `login_failed` for 10 minutes, without checking them. Devices it already knows still get in.
+
+To keep strangers from using it up, the adapter lets only 100 connections wait for a login at once, 10 of them from one address, and accepts 60 new ones a minute from one address. It closes any others at once. An IPv6 address counts together with the rest of its /64 network.
 
 This is the same over port forwarding, Tailscale, WireGuard and a home network. Every connection uses TLS 1.3. Older versions and unencrypted connections are refused. In the app this needs Apple's Network framework: URLSession refuses the adapter's certificate when the address is a public name.
 

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from agenteller.access import devices, login, password
+from agenteller.access.gate import LOGIN_TIME
 from agenteller.access.login import NotLetIn
 from agenteller.access.password import Context
 from agenteller.encoding import base64url
@@ -20,7 +21,6 @@ if TYPE_CHECKING:
     from agenteller.server import Host
 
 VERSION = 1
-LOGIN_TIME = 10  # seconds
 MOST_WAITING = 2000  # messages a slow device can fall behind before it's disconnected
 
 
@@ -36,19 +36,15 @@ class Connection:
         self._waiting: asyncio.Queue[dict | None] = asyncio.Queue()
 
     async def run(self) -> None:
-        if self._host.failed_logins.is_refused(self._address):
-            return await self._socket.close()  # before accepting, so nothing is sent
         await self._socket.accept()
         sender = asyncio.create_task(self._send_waiting())
         try:
             async with asyncio.timeout(LOGIN_TIME):
                 if not await self._log_in():
-                    if self._host.failed_logins.add(self._address):
-                        text = f"{self._address} is refused for now"
-                        self._host.database.log(text, None, "security", "It failed to sign in too often. It can try again in 10 minutes.")
                     raise Refused("login_failed", "This device isn't known, or the code or password is wrong.")
                 if not self.id:
                     return  # it only wanted a preview
+                self._host.gate.logged_in(self._socket.client)
                 hello = await self._receive_only(Hello)
             if hello.version != VERSION:
                 raise Refused("unsupported_version", "The app and the server have different versions.")
@@ -104,7 +100,14 @@ class Connection:
         except Refused:
             request = None
         agent = self._host.agents.find_by_path(path)
+        # Checked only now, because many connections can be open already when the limit is reached.
+        is_refused = self._host.failed_logins.is_refused(self._address)
+        if is_refused and isinstance(request, Login):
+            # A stranger can have the same address as a known device, which still gets in with its key.
+            request = request.model_copy(update={"invite": None, "password": None})
         try:
+            if is_refused and not isinstance(request, Login):
+                raise NotLetIn("Its address is refused for now.")
             if not agent:
                 raise NotLetIn(f"It asked for “{path[:60]}”, but no agent has that address." if path else "It didn't ask for an agent.")
             if isinstance(request, Preview):
@@ -118,9 +121,20 @@ class Connection:
             else:
                 raise NotLetIn("It sent something this server doesn't understand.")
         except NotLetIn as reason:  # nothing but login_failed is said before the login
-            database.log("A device wasn't let in", agent and agent["id"], "security", f"From {self._address}. {reason}")
+            if not is_refused:
+                self._log_failure("A device wasn't let in", agent and agent["id"], f"From {self._address}. {reason}")
+                if self._host.failed_logins.add(self._address):
+                    detail = "It failed to sign in too often. It can try again in 10 minutes. Devices already added still connect."
+                    self._log_failure(f"{self._address} is refused for now", None, detail)
             return False
         return True
+
+    def _log_failure(self, text: str, agent_id: str | None, detail: str) -> None:
+        failures = self._host.failed_logins
+        if failures.may_log():
+            if failures.is_last_logged:
+                detail += " There were many of these. More aren't listed for up to an hour."
+            self._host.database.log(text, agent_id, "security", detail)
 
     def _send_preview(self, agent, extra: dict[str, str]) -> None:
         photo = {"photo": base64url(agent["photo"])} if agent["photo"] else {}

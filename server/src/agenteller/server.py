@@ -13,6 +13,7 @@ from starlette.types import Scope
 from starlette.websockets import WebSocket
 
 from agenteller.access import certificate
+from agenteller.access.gate import Gate
 from agenteller.access.login import FailedLogins
 from agenteller.agents.registry import Agents
 from agenteller.chats.store import ChatStore
@@ -20,6 +21,8 @@ from agenteller.chats.sync import Chats, Devices
 from agenteller.connection import Connection
 from agenteller.console import create_console, only_this_site
 from agenteller.database import Database
+from agenteller.settings import make_private
+from agenteller.signin import create_sign_in
 
 # Only this computer can open the console. In Docker, compose.yaml takes care of that instead.
 HOST = "127.0.0.1"
@@ -31,11 +34,12 @@ class Host:
 
     def __init__(self, folder: Path, port: int, address: str) -> None:
         """`address` is what devices use to reach the server, until the user changes it in the console."""
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private(folder)
         self.port = port
         self._first_address = address
         self.certificate = certificate.load_or_create(folder / "certificate.pem")
         self.database = Database(folder / "agenteller.db")
+        self.gate = Gate()
         self.failed_logins = FailedLogins()
         self.devices = Devices()
         self.agents = Agents(self.database, self._agent_state_changed)
@@ -100,6 +104,7 @@ def create_app(host: Host, web_folder: Path = WEB_FOLDER) -> FastAPI:
     app.middleware("http")(only_this_site)
     # Stops other websites from reaching the console by pointing their own name at this computer.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", HOST])
+    app.include_router(create_sign_in(host))
     app.include_router(create_console(host))
     app.mount("/", Console(directory=web_folder, html=True))
     return app

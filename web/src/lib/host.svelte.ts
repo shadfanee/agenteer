@@ -1,5 +1,7 @@
 // Everything the console shows, kept up to date with the server, and the requests that change it.
 
+import { leave } from '#lib/session.js';
+
 /** The states an agent can report, as named in docs/protocol.md. */
 export type AgentState = 'ready' | 'waking' | 'asleep' | 'offline' | 'unknown';
 export type Connection = 'pretend';
@@ -64,7 +66,7 @@ export const agents = $state<Agent[]>([]);
 export const devices = $state<Device[]>([]);
 /** Only the latest few, newest first. `loadLogs` gets the rest. */
 export const logs = $state<LogEntry[]>([]);
-export const server = $state({ address: '', port: 0, isLoaded: false, isReachable: true });
+export const server = $state({ address: '', port: 0, allowsPasswords: true, isLoaded: false, isReachable: true });
 
 export const isRunning = (agent: Agent) => agent.state !== 'offline';
 export const isComputer = (device: Device) => /\b(i?mac|macbook)\b/i.test(device.name) && !/iphone|ipad/i.test(device.name);
@@ -93,6 +95,7 @@ async function refresh() {
 	const request = ++latestRequest;
 	try {
 		const response = await fetch('/api/state');
+		if (response.status === 401) return leave(); // the session ended
 		if (!response.ok) throw new Error();
 		const text = await response.text();
 		if (request !== latestRequest) return; // a newer answer is on its way
@@ -130,6 +133,7 @@ export async function loadLogs(page: number, { agentId, kind, search }: LogFilte
 	if (kind) query.set('kind', kind);
 	if (search) query.set('search', search);
 	const response = await fetch(`/api/logs?${query}`);
+	if (response.status === 401) leave();
 	if (!response.ok) throw new Error();
 	const { logs, total, perPage } = await response.json();
 	return { entries: logs.map((entry: LogEntry) => ({ ...entry, date: new Date(entry.date) })), total, perPage };
@@ -149,6 +153,7 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
 	} catch {
 		throw new Error("The server can't be reached.");
 	}
+	if (response.status === 401) leave();
 	if (!response.ok) {
 		const problem = await response.json().catch(() => null);
 		throw new Error(typeof problem?.detail === 'string' ? problem.detail : "That didn't work.");
@@ -168,6 +173,9 @@ export const setPassword = (id: string, password: string) => send('PUT', `/agent
 export const turnOffPassword = (id: string) => send('DELETE', `/agents/${id}/password`);
 export const removeDevice = (id: string) => send('DELETE', `/devices/${id}`);
 export const setAddress = (address: string) => send('PUT', '/server/address', { address });
+
+/** Whether devices can be added with a password at all. If not, only invites work. */
+export const allowPasswords = (allowed: boolean) => send('PUT', '/server/passwords', { allowed });
 
 /** The text for a QR code that adds one device, and how many seconds it lasts. */
 export async function createInvite(agentId: string): Promise<{ token: string; lifetime: number }> {

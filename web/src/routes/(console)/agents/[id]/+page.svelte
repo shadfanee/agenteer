@@ -16,6 +16,8 @@
 	const id = $derived(page.params.id ?? '');
 	const agent = $derived(agents.find((agent) => agent.id === id));
 
+	const isPasswordOn = $derived(agent?.hasPassword && server.allowsPasswords);
+
 	let isAddingDevice = $state(false);
 	let isSettingPassword = $state(false);
 	let isRemoving = $state(false);
@@ -77,13 +79,21 @@
 					<h3 class="flex items-center gap-2 font-medium">
 						Password
 						<span class="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
-							<StatusDot color={agent.hasPassword ? 'green' : 'gray'} />{agent.hasPassword ? 'On' : 'Off'}
+							<StatusDot color={isPasswordOn ? 'green' : 'gray'} />{isPasswordOn ? 'On' : 'Off'}
 						</span>
 					</h3>
-					<p class="mt-0.5 text-muted-foreground">Enter the address above and the password in the app.</p>
+					<p class="mt-0.5 text-muted-foreground">
+						{#if server.allowsPasswords}
+							Enter the address above and the password in the app.
+						{:else}
+							Passwords are turned off for all agents in <a href="/security/" class="underline underline-offset-4">Security</a>.
+						{/if}
+					</p>
 				</div>
 				<div class="flex gap-2">
-					{#if agent.hasPassword}
+					{#if !server.allowsPasswords}
+						<!-- Nothing to do here until they are turned on again. -->
+					{:else if agent.hasPassword}
 						<Button variant="outline" onclick={turnOff}>Turn off</Button>
 						<Button variant="outline" onclick={() => (isSettingPassword = true)}>Change</Button>
 					{:else}

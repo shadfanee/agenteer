@@ -38,9 +38,15 @@ def load() -> Settings | None:
     )
 
 
+def make_private(folder: Path) -> None:
+    """Creates the folder if needed. Only this user can open it, because the chats in it aren't encrypted."""
+    folder.mkdir(parents=True, exist_ok=True)
+    folder.chmod(0o700)
+
+
 def save(settings: Settings) -> None:
     file = settings_file()
-    file.parent.mkdir(parents=True, exist_ok=True)
+    make_private(file.parent)
     file.write_text(json.dumps(asdict(settings), indent=2) + "\n")
 
 

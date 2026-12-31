@@ -33,7 +33,16 @@ class Context:
     fingerprint: bytes
 
 
-def problem(password: str, agent_name: str) -> str | None:
+def is_allowed(database: Database) -> bool:
+    """Whether devices can be added with passwords at all. If not, only invites work."""
+    return database.meta("allows_passwords") != 0
+
+
+def allow(database: Database, is_allowed: bool) -> None:
+    database.set_meta("allows_passwords", int(is_allowed))
+
+
+def problem(password: str, name: str) -> str | None:
     """Why this password can't be used, or None."""
     if len(password) < SHORTEST:
         return f"Use at least {SHORTEST} characters."
@@ -41,8 +50,8 @@ def problem(password: str, agent_name: str) -> str | None:
         return "That password is too long."
     if password.lower() in COMMON or len(set(password)) < 4:
         return "That password is too easy to guess."
-    if password.lower() == agent_name.lower():
-        return "Don't use the agent's name."
+    if password.lower() == name.lower():
+        return "Don't use the name as the password."
     return None
 
 
