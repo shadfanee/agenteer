@@ -1,5 +1,7 @@
 // Everything the console shows, kept up to date with the server, and the requests that change it.
 
+import { leave } from '#lib/session.js';
+
 /** The states an agent can report, as named in docs/protocol.md. */
 export type AgentState = 'ready' | 'waking' | 'asleep' | 'offline' | 'unknown';
 export type Connection = 'pretend';
@@ -93,6 +95,7 @@ async function refresh() {
 	const request = ++latestRequest;
 	try {
 		const response = await fetch('/api/state');
+		if (response.status === 401) return leave(); // the session ended
 		if (!response.ok) throw new Error();
 		const text = await response.text();
 		if (request !== latestRequest) return; // a newer answer is on its way
@@ -130,6 +133,7 @@ export async function loadLogs(page: number, { agentId, kind, search }: LogFilte
 	if (kind) query.set('kind', kind);
 	if (search) query.set('search', search);
 	const response = await fetch(`/api/logs?${query}`);
+	if (response.status === 401) leave();
 	if (!response.ok) throw new Error();
 	const { logs, total, perPage } = await response.json();
 	return { entries: logs.map((entry: LogEntry) => ({ ...entry, date: new Date(entry.date) })), total, perPage };
@@ -149,6 +153,7 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
 	} catch {
 		throw new Error("The server can't be reached.");
 	}
+	if (response.status === 401) leave();
 	if (!response.ok) {
 		const problem = await response.json().catch(() => null);
 		throw new Error(typeof problem?.detail === 'string' ? problem.detail : "That didn't work.");

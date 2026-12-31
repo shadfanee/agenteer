@@ -3,13 +3,13 @@
 	import Gauge from '@lucide/svelte/icons/gauge';
 	import Settings from '@lucide/svelte/icons/settings';
 	import Shield from '@lucide/svelte/icons/shield';
-	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import AdminMenu from '#lib/components/AdminMenu.svelte';
 	import { keepUpToDate, server } from '#lib/host.svelte.js';
 	import RobotIcon from '#lib/components/RobotIcon.svelte';
 	import TopBar from '#lib/components/TopBar.svelte';
-	import { session } from '#lib/session.js';
+	import { attempt } from '#lib/attempt.js';
+	import { leave, signOut } from '#lib/session.js';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -27,14 +27,13 @@
 
 	$effect(keepUpToDate);
 
-	function signOut() {
-		session.signOut();
-		goto('/login/');
+	async function signOutAndLeave() {
+		if (await attempt(signOut())) leave();
 	}
 </script>
 
 <TopBar>
-	<div class="ml-auto"><AdminMenu {signOut} /></div>
+	<div class="ml-auto"><AdminMenu signOut={signOutAndLeave} /></div>
 </TopBar>
 
 <div class="sm:grid sm:grid-cols-[12rem_1fr]">

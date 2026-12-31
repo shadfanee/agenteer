@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import PasswordInput from '#lib/components/PasswordInput.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { setPassword, type Agent } from '#lib/host.svelte.js';
 
@@ -62,21 +62,15 @@
 			</Dialog.Description>
 			<div class="grid gap-1.5">
 				<Label for="device-password" class="font-normal">Password</Label>
-				<div class="flex gap-2">
-					<Input
-						id="device-password"
-						type={isShown ? 'text' : 'password'}
-						autocomplete="new-password"
-						spellcheck={false}
-						bind:value={password}
-						oninput={() => (problem = '')}
-						aria-invalid={problem !== ''}
-						aria-describedby="device-password-help"
-					/>
-					<Button variant="outline" aria-pressed={isShown} onclick={() => (isShown = !isShown)}>
-						{isShown ? 'Hide' : 'Show'}
-					</Button>
-				</div>
+				<PasswordInput
+					id="device-password"
+					autocomplete="new-password"
+					bind:value={password}
+					bind:isShown
+					oninput={() => (problem = '')}
+					aria-invalid={problem !== ''}
+					aria-describedby="device-password-help"
+				/>
 				<p id="device-password-help" aria-live="polite" class={['text-xs', problem ? 'text-destructive' : 'text-muted-foreground']}>
 					{problem || `At least ${shortest} characters. A suggested one is the safest, because nobody can guess it.`}
 				</p>

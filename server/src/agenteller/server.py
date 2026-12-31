@@ -20,6 +20,7 @@ from agenteller.chats.sync import Chats, Devices
 from agenteller.connection import Connection
 from agenteller.console import create_console, only_this_site
 from agenteller.database import Database
+from agenteller.signin import create_sign_in
 
 # Only this computer can open the console. In Docker, compose.yaml takes care of that instead.
 HOST = "127.0.0.1"
@@ -100,6 +101,7 @@ def create_app(host: Host, web_folder: Path = WEB_FOLDER) -> FastAPI:
     app.middleware("http")(only_this_site)
     # Stops other websites from reaching the console by pointing their own name at this computer.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", HOST])
+    app.include_router(create_sign_in(host))
     app.include_router(create_console(host))
     app.mount("/", Console(directory=web_folder, html=True))
     return app

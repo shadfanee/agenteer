@@ -4,12 +4,13 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, StringConstraints
 
 from agenteller.access import devices, invites, password
 from agenteller.agents.registry import LARGEST_PHOTO, NameTaken
 from agenteller.database import LogKind
+from agenteller.signin import signed_in_only
 
 if TYPE_CHECKING:
     from agenteller.server import Host
@@ -36,17 +37,14 @@ class ServerAddress(BaseModel):
 
 
 def create_console(host: "Host") -> APIRouter:
-    api = APIRouter(prefix="/api")
+    """Every request here needs a session. The few that don't are in signin.py."""
+    api = APIRouter(prefix="/api", dependencies=[Depends(signed_in_only(host))])
 
     def existing(agent_id: str):
         agent = host.agents.find(agent_id)
         if not agent:
             raise HTTPException(404, "There is no such agent.")
         return agent
-
-    @api.get("/server")
-    async def server() -> dict[str, int]:
-        return {"port": host.port}
 
     @api.get("/state")
     async def state() -> dict:
