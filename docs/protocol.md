@@ -282,6 +282,8 @@ A new message in a chat, from any device or from the agent. `change` is the chat
 
 A reply that ends early keeps the text it already has.
 
+An agent's `text` is Markdown (CommonMark, plus tables). The adapter passes it on as it is, and the app shows the formatting. If an agent writes in another format, its connection to the adapter converts it. A user's `text` is plain, and shown exactly as typed.
+
 ### `token` (adapter → app)
 
 ```json
