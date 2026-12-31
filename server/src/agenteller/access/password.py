@@ -33,6 +33,15 @@ class Context:
     fingerprint: bytes
 
 
+def is_allowed(database: Database) -> bool:
+    """Whether devices can be added with passwords at all. If not, only invites work."""
+    return database.meta("allows_passwords") != 0
+
+
+def allow(database: Database, is_allowed: bool) -> None:
+    database.set_meta("allows_passwords", int(is_allowed))
+
+
 def problem(password: str, name: str) -> str | None:
     """Why this password can't be used, or None."""
     if len(password) < SHORTEST:

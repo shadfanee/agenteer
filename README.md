@@ -73,6 +73,34 @@ uv run agenteller reset-login                            # without Docker, in th
 Then create the account again with the new code, starting at step 2. Without Docker, if Agenteller wasn't running, start it
 first and use the code it shows then.
 
+## Reach it from the internet
+
+[Tailscale](https://tailscale.com) or WireGuard is the safest way: strangers then can't reach Agenteller at all. If that's not
+an option, such as on a rented server (VPS), devices can also connect directly.
+
+1. Set `AGENTELLER_ADDRESS` in `.env` to the server's public name or IPv4 address with the device port, such as
+   `agents.example.net:8443`, and run `docker compose up -d --build`.
+2. Open only the device port, 8443, in the firewall or the router. **Never open the console's port, 8420.** It has no
+   encryption of its own.
+3. If Agenteller is on another computer, open its console through SSH. Run this on your own computer, then open
+   http://localhost:8420:
+
+   ```sh
+   ssh -L 8420:localhost:8420 you@agents.example.net
+   ```
+
+4. In the console, go to **Security** and turn off agent passwords, so that devices are only added with a QR code.
+5. Update regularly, which also updates what Agenteller is built on:
+
+   ```sh
+   git pull && docker compose build --pull && docker compose up -d
+   ```
+
+Agenteller limits how many connections strangers can open and how often they can guess. That can't stop an attack that is
+larger than the server's internet connection. Many VPS providers filter those, so choose one that does.
+
+Docker's ports can bypass firewalls such as `ufw`. Use the provider's firewall to be sure.
+
 ## Work on the console
 
 ```sh

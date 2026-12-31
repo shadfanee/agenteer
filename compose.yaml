@@ -10,7 +10,8 @@ services:
       # 127.0.0.1 keeps the console private to this computer.
       - "127.0.0.1:${AGENTELLER_PORT:-8420}:${AGENTELLER_PORT:-8420}"
       # Devices come from outside this computer. They only get in with a key that was added in the console.
-      - "${AGENTELLER_DEVICE_PORT:-8443}:${AGENTELLER_DEVICE_PORT:-8443}"
+      # Only over IPv4: over IPv6, Docker would hide who is connecting, so one stranger could get everyone refused.
+      - "0.0.0.0:${AGENTELLER_DEVICE_PORT:-8443}:${AGENTELLER_DEVICE_PORT:-8443}"
     volumes:
       - data:/data
     extra_hosts:
@@ -19,6 +20,12 @@ services:
     restart: unless-stopped
     init: true
     read_only: true
+    # Keeps an attack on Agenteller from taking the whole computer down with it.
+    mem_limit: 512m
+    pids_limit: 200
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:

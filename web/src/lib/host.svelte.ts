@@ -66,7 +66,7 @@ export const agents = $state<Agent[]>([]);
 export const devices = $state<Device[]>([]);
 /** Only the latest few, newest first. `loadLogs` gets the rest. */
 export const logs = $state<LogEntry[]>([]);
-export const server = $state({ address: '', port: 0, isLoaded: false, isReachable: true });
+export const server = $state({ address: '', port: 0, allowsPasswords: true, isLoaded: false, isReachable: true });
 
 export const isRunning = (agent: Agent) => agent.state !== 'offline';
 export const isComputer = (device: Device) => /\b(i?mac|macbook)\b/i.test(device.name) && !/iphone|ipad/i.test(device.name);
@@ -173,6 +173,9 @@ export const setPassword = (id: string, password: string) => send('PUT', `/agent
 export const turnOffPassword = (id: string) => send('DELETE', `/agents/${id}/password`);
 export const removeDevice = (id: string) => send('DELETE', `/devices/${id}`);
 export const setAddress = (address: string) => send('PUT', '/server/address', { address });
+
+/** Whether devices can be added with a password at all. If not, only invites work. */
+export const allowPasswords = (allowed: boolean) => send('PUT', '/server/passwords', { allowed });
 
 /** The text for a QR code that adds one device, and how many seconds it lasts. */
 export async function createInvite(agentId: string): Promise<{ token: string; lifetime: number }> {

@@ -1,5 +1,6 @@
 """The protocol, from a device's side."""
 
+import contextlib
 import time
 import uuid
 
@@ -168,10 +169,6 @@ def test_guessing_passwords_with_previews_is_limited(client, host, agent, monkey
     for _ in range(2):
         assert preview(client, host, agent, password="wrong horse battery")["code"] == "login_failed"
     assert preview(client, host, agent, password=good)["code"] == "login_failed"  # turned off
-    for _ in range(7):
-        preview(client, host, agent)
-    with pytest.raises(WebSocketDisconnect), client.websocket_connect(path(host, agent)):
-        pass
 
 
 def test_a_password_proof_only_works_for_the_server_and_connection_it_was_made_for(client, host, agent):
@@ -241,10 +238,44 @@ def test_too_many_wrong_passwords_turn_it_off(client, host, agent, monkeypatch):
 
 
 def test_an_address_is_refused_after_too_many_failed_logins(client, host, agent):
+    good, known = "correct horse battery", Key()
+    client.put(f"/api/agents/{agent}/password", json={"password": good})
+    with Phone(client, host, agent, known, invite=new_invite(client, agent)["invite"]) as phone:
+        phone.next("hello")
     for _ in range(10):
         refused(client, host, agent)
-    with pytest.raises(WebSocketDisconnect), client.websocket_connect("ws://localhost:9000/atlas"):
-        pass
+    invite = new_invite(client, agent)["invite"]
+    assert refused(client, host, agent, invite=invite)
+    assert preview(client, host, agent, invite=invite)["code"] == "login_failed"
+    assert preview(client, host, agent, password=good)["code"] == "login_failed"
+    with Phone(client, host, agent, known) as phone:  # a known device isn't affected by a stranger at its address
+        phone.next("hello")
+
+
+def test_guesses_on_connections_opened_before_the_limit_count_too(client, host, agent):
+    client.put(f"/api/agents/{agent}/password", json={"password": "correct horse battery"})
+    with contextlib.ExitStack() as stack:
+        sockets = [stack.enter_context(client.websocket_connect(path(host, agent))) for _ in range(60)]
+        for socket in sockets:
+            challenge = socket.receive_json()
+            proof = {"nonce": challenge["nonce"], "proof": challenge["nonce"]}
+            socket.send_json({"type": "preview", "password": proof})
+            assert socket.receive_json()["code"] == "login_failed"
+    assert host.agents.find(agent)["wrong_passwords"] == 10
+    assert client.get("/api/state").json()["agents"][0]["hasPassword"]
+
+
+def test_passwords_can_be_turned_off_for_all_agents(client, host, agent):
+    good = "correct horse battery"
+    client.put(f"/api/agents/{agent}/password", json={"password": good})
+    assert client.get("/api/state").json()["server"]["allowsPasswords"]
+    assert client.put("/api/server/passwords", json={"allowed": False}).status_code == 204
+    assert not client.get("/api/state").json()["server"]["allowsPasswords"]
+    assert preview(client, host, agent, password=good)["code"] == "login_failed"
+    assert refused(client, host, agent, password=good)
+    assert preview(client, host, agent, invite=new_invite(client, agent)["invite"])["type"] == "preview"
+    client.put("/api/server/passwords", json={"allowed": True})
+    assert preview(client, host, agent, password=good)["type"] == "preview"
 
 
 def test_a_message_gets_a_streamed_reply(client, phone):

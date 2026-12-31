@@ -32,6 +32,10 @@ class Password(BaseModel):
     password: str
 
 
+class PasswordsAllowed(BaseModel):
+    allowed: bool
+
+
 class ServerAddress(BaseModel):
     address: Annotated[str, StringConstraints(strip_whitespace=True, max_length=255, pattern=r"^[A-Za-z0-9.-]+:[0-9]{1,5}$")]
 
@@ -50,7 +54,11 @@ def create_console(host: "Host") -> APIRouter:
     async def state() -> dict:
         """Everything the console shows."""
         return {
-            "server": {"address": host.address, "port": host.port},
+            "server": {
+                "address": host.address,
+                "port": host.port,
+                "allowsPasswords": password.is_allowed(host.database),
+            },
             "agents": [_agent(host, agent) for agent in host.agents.all()],
             "devices": [
                 {
@@ -89,6 +97,14 @@ def create_console(host: "Host") -> APIRouter:
     @api.put("/server/address", status_code=204)
     async def set_address(new: ServerAddress) -> None:
         host.set_address(new.address)
+
+    @api.put("/server/passwords", status_code=204)
+    async def allow_passwords(new: PasswordsAllowed) -> None:
+        if new.allowed != password.is_allowed(host.database):
+            password.allow(host.database, new.allowed)
+            text = f"Adding devices with a password was turned {'on' if new.allowed else 'off'}"
+            detail = "Agents' passwords work again." if new.allowed else "Only invites work now. Devices already added stay added."
+            host.database.log(text, None, "security", detail)
 
     @api.post("/agents", status_code=201)
     async def add_agent(new: NewAgent) -> dict[str, str]:

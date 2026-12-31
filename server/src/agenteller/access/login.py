@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from agenteller.access import devices, invites, password
+from agenteller.access.gate import group
 from agenteller.access.password import Context
 from agenteller.database import Database
 from agenteller.encoding import base64url
@@ -56,6 +57,8 @@ def preview(database: Database, agent_id: str, request: Preview, context: Contex
 
 
 def _check_password(database: Database, agent_id: str, attempt: PasswordProof, context: Context) -> bytes:
+    if not password.is_allowed(database):
+        raise NotLetIn("It used a password, but adding devices with a password is turned off.")
     is_on = database.one("SELECT 1 FROM agents WHERE id = ? AND password_hash IS NOT NULL", agent_id)
     proof = password.check(database, agent_id, attempt, context)
     if not proof:
@@ -73,23 +76,42 @@ def _signed(login: Login, text: bytes) -> bool:
 
 
 class FailedLogins:
-    """Refuses an address for a while after too many failed logins."""
+    """Refuses new devices from an address for a while after too many failed logins.
+
+    It also keeps strangers from pushing everything else out of the logs.
+    """
 
     LIMIT = 10
     PERIOD = 10 * 60  # seconds
+    LOGGED_PER_HOUR = 20
 
     def __init__(self) -> None:
         self._times: dict[str, list[float]] = defaultdict(list)
+        self._hour = 0
+        self._this_hour = 0
 
     def add(self, address: str) -> bool:
         """Whether the address is refused from now on."""
         self._forget_old()
-        self._times[address].append(time.monotonic())
-        return len(self._times[address]) == self.LIMIT
+        times = self._times[group(address)]
+        times.append(time.monotonic())
+        return len(times) == self.LIMIT
+
+    def may_log(self) -> bool:
+        """Whether to log another one. The last one that's allowed should say that more may follow."""
+        hour = int(time.monotonic() // 3600)
+        if hour != self._hour:
+            self._hour, self._this_hour = hour, 0
+        self._this_hour += 1
+        return self._this_hour <= self.LOGGED_PER_HOUR
+
+    @property
+    def is_last_logged(self) -> bool:
+        return self._this_hour == self.LOGGED_PER_HOUR
 
     def is_refused(self, address: str) -> bool:
         self._forget_old()
-        return len(self._times.get(address, [])) >= self.LIMIT
+        return len(self._times.get(group(address), [])) >= self.LIMIT
 
     def _forget_old(self) -> None:
         oldest = time.monotonic() - self.PERIOD

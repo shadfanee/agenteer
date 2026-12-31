@@ -11,10 +11,33 @@ import uvicorn
 
 from agenteller import settings
 from agenteller.access import admin
+from agenteller.access.gate import Gate
 from agenteller.database import Database
 from agenteller.server import HOST, WEB_FOLDER, Host, create_app, create_device_app
 
 LARGEST_MESSAGE = 1_000_000  # bytes, as in docs/protocol.md
+
+
+class DeviceServer(uvicorn.Server):
+    """Lets `gate` accept the connections, which uvicorn would do without any limits."""
+
+    def __init__(self, config: uvicorn.Config, gate: Gate, listener: socket.socket) -> None:
+        super().__init__(config)
+        self._gate, self._listener = gate, listener
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets=[])
+        self._gate.open(self._listener, self.config.ssl, self._protocol)
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        self._gate.close()
+        self._listener.close()
+        await super().shutdown()
+
+    def _protocol(self) -> asyncio.Protocol:
+        return self.config.http_protocol_class(
+            config=self.config, server_state=self.server_state, app_state=self.lifespan.state
+        )
 
 
 def main() -> None:
@@ -64,19 +87,26 @@ def run(arguments: argparse.Namespace) -> None:
 
 async def serve(port: int, device_port: int, host: str, address: str) -> None:
     shared = Host(settings.folder(), port, address)
-    console = uvicorn.Server(uvicorn.Config(create_app(shared), host=host, port=port, log_level="warning"))
-    devices = uvicorn.Server(
+    # Only errors are printed: strangers can cause any number of warnings. Nobody can choose the address in the logs either.
+    common = {"log_level": "error", "proxy_headers": False, "server_header": False}
+    console = uvicorn.Server(uvicorn.Config(create_app(shared), host=host, port=port, **common))
+    listener = socket.create_server(("0.0.0.0", device_port), backlog=128)
+    listener.setblocking(False)
+    devices = DeviceServer(
         uvicorn.Config(
             create_device_app(shared),
             host="0.0.0.0",
             port=device_port,
-            log_level="warning",
             ssl_certfile=shared.certificate.file,
             ws_max_size=LARGEST_MESSAGE,
             ws_ping_interval=20,
             ws_ping_timeout=10,
+            ws_per_message_deflate=False,  # so that a small message can't unpack into a large one
             timeout_graceful_shutdown=3,
-        )
+            **common,
+        ),
+        shared.gate,
+        listener,
     )
     devices.config.load()
     devices.config.ssl.minimum_version = ssl.TLSVersion.TLSv1_3
