@@ -32,7 +32,7 @@
 					<Table.Cell><AgentStatus state={agent.state} /></Table.Cell>
 					<Table.Cell class="hidden text-muted-foreground sm:table-cell">{connectionTitles[agent.connection]}</Table.Cell>
 					<Table.Cell class="pr-4 text-right">
-						<Button href="/agents/{agent.id}/settings/" variant="outline" size="sm" aria-label="Configure {agent.name}">
+						<Button href="/agents/{agent.id}/" variant="outline" size="sm" aria-label="Configure {agent.name}">
 							<Settings />Configure
 						</Button>
 					</Table.Cell>

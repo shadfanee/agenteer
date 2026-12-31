@@ -28,19 +28,36 @@ export interface Device {
 	isOnline: boolean;
 }
 
+/** What an event is about. */
+export type LogKind = 'agent' | 'device' | 'security';
+
 export interface LogEntry {
 	id: number;
 	date: Date;
 	text: string;
 	/** Missing if it isn't about one agent. */
 	agentId: string | null;
+	kind: LogKind;
+}
+
+export interface LogFilter {
+	agentId?: string;
+	kind?: LogKind;
+	search?: string;
+}
+
+export interface LogPage {
+	entries: LogEntry[];
+	/** How many match the filter, on all pages. */
+	total: number;
+	perPage: number;
 }
 
 export const connectionTitles: Record<Connection, string> = { pretend: 'Pretend agent' };
 
 export const agents = $state<Agent[]>([]);
 export const devices = $state<Device[]>([]);
-/** Newest first. */
+/** Only the latest few, newest first. `loadLogs` gets the rest. */
 export const logs = $state<LogEntry[]>([]);
 export const server = $state({ address: '', port: 0, isLoaded: false, isReachable: true });
 
@@ -99,6 +116,18 @@ function show(state: any) {
 		lastConnected: date(device.lastConnected)
 	}));
 	replace(logs, state.logs, (entry) => ({ ...entry, date: date(entry.date) }));
+}
+
+/** One page of the logs that match the filter, newest first. The first page is 1. */
+export async function loadLogs(page: number, { agentId, kind, search }: LogFilter): Promise<LogPage> {
+	const query = new URLSearchParams({ page: String(page) });
+	if (agentId) query.set('agent', agentId);
+	if (kind) query.set('kind', kind);
+	if (search) query.set('search', search);
+	const response = await fetch(`/api/logs?${query}`);
+	if (!response.ok) throw new Error();
+	const { logs, total, perPage } = await response.json();
+	return { entries: logs.map((entry: LogEntry) => ({ ...entry, date: new Date(entry.date) })), total, perPage };
 }
 
 // Changing things. Each throws an Error with a message for the user if it didn't work.

@@ -4,16 +4,18 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, StringConstraints
 
 from agenteller.access import devices, invites, password
 from agenteller.agents.registry import LARGEST_PHOTO, NameTaken
+from agenteller.database import LogKind
 
 if TYPE_CHECKING:
     from agenteller.server import Host
 
-LOGS_SHOWN = 200
+RECENT_LOGS = 5
+LOGS_PER_PAGE = 25
 
 
 class NewAgent(BaseModel):
@@ -64,10 +66,26 @@ def create_console(host: "Host") -> APIRouter:
                 for row in host.database.all("SELECT * FROM devices ORDER BY added, rowid")
             ],
             "logs": [
-                {"id": row["id"], "date": row["date"], "text": row["text"], "agentId": row["agent_id"]}
-                for row in host.database.all("SELECT * FROM logs ORDER BY id DESC LIMIT ?", LOGS_SHOWN)
+                _log(row) for row in host.database.all("SELECT * FROM logs ORDER BY id DESC LIMIT ?", RECENT_LOGS)
             ],
         }
+
+    @api.get("/logs")
+    async def logs(
+        page: Annotated[int, Query(ge=1, le=100_000)] = 1,
+        agent: str | None = None,
+        kind: LogKind | None = None,
+        search: Annotated[str, Query(max_length=200)] = "",
+    ) -> dict:
+        """One page of the logs that match every filter, newest first."""
+        matches = """FROM logs WHERE (?1 IS NULL OR agent_id = ?1) AND (?2 IS NULL OR kind = ?2)
+                     AND instr(lower(text), lower(?3)) > 0"""
+        filters = [agent, kind, search.strip()]
+        rows = host.database.all(
+            f"SELECT * {matches} ORDER BY id DESC LIMIT ?4 OFFSET ?5", *filters, LOGS_PER_PAGE, (page - 1) * LOGS_PER_PAGE
+        )
+        total = host.database.one(f"SELECT COUNT(*) AS total {matches}", *filters)["total"]
+        return {"logs": [_log(row) for row in rows], "total": total, "perPage": LOGS_PER_PAGE}
 
     @api.put("/server/address", status_code=204)
     async def set_address(new: ServerAddress) -> None:
@@ -146,13 +164,13 @@ def create_console(host: "Host") -> APIRouter:
         if problem := password.problem(new.password, agent["name"]):
             raise HTTPException(422, problem)
         await password.save(host.database, agent_id, new.password)
-        host.database.log("Password set", agent_id)
+        host.database.log("Password set", agent_id, "security")
 
     @api.delete("/agents/{agent_id}/password", status_code=204)
     async def turn_off_password(agent_id: str) -> None:
         existing(agent_id)
         password.turn_off(host.database, agent_id)
-        host.database.log("Password turned off", agent_id)
+        host.database.log("Password turned off", agent_id, "security")
 
     @api.delete("/devices/{device_id}", status_code=204)
     async def remove_device(device_id: str) -> None:
@@ -161,9 +179,13 @@ def create_console(host: "Host") -> APIRouter:
             raise HTTPException(404, "There is no such device.")
         devices.remove(host.database, device_id)
         host.devices.close(device["agent_id"], device_id)
-        host.database.log(f"{device['name']} was removed", device["agent_id"])
+        host.database.log(f"{device['name']} was removed", device["agent_id"], "device")
 
     return api
+
+
+def _log(row) -> dict:
+    return {"id": row["id"], "date": row["date"], "text": row["text"], "agentId": row["agent_id"], "kind": row["kind"]}
 
 
 def _agent(host: "Host", agent) -> dict:

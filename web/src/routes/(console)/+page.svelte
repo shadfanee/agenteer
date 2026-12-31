@@ -3,7 +3,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import AgentStatus from '#lib/components/AgentStatus.svelte';
-	import LogTable from '#lib/components/LogTable.svelte';
+	import LogList from '#lib/components/LogList.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Section from '#lib/components/Section.svelte';
 	import StatusDot from '#lib/components/StatusDot.svelte';
@@ -95,5 +95,5 @@
 </Section>
 
 <Section title="Recent logs" link={{ title: 'All logs', path: '/logs/' }}>
-	<LogTable entries={logs.slice(0, 5)} showsAgent />
+	<LogList entries={logs} showsAgent />
 </Section>

@@ -112,7 +112,7 @@ class Connection:
             if is_allowed:
                 self.id, self._agent_id = device_id, agent["id"]
         if not is_allowed:
-            database.log("A device wasn't let in", agent["id"])
+            database.log("A device wasn't let in", agent["id"], "security")
         return is_allowed
 
     def _send_preview(self, agent, extra: dict[str, str]) -> None:
@@ -127,7 +127,7 @@ class Connection:
         if not agent or not host.database.one("SELECT 1 FROM devices WHERE id = ?", self.id):
             return  # removed while it was logging in
         devices.connected(host.database, self.id, self.name)
-        host.database.log(f"{self.name} connected", self._agent_id)
+        host.database.log(f"{self.name} connected", self._agent_id, "device")
         store_id = host.database.meta("store_id")
         knows_this_store = hello.store_id == store_id and hello.last_change is not None
         self.send(
@@ -152,7 +152,7 @@ class Connection:
             host.devices.discard(self._agent_id, self)
             devices.disconnected(host.database, self.id)
             if host.agents.find(self._agent_id):
-                host.database.log(f"{self.name} disconnected", self._agent_id)
+                host.database.log(f"{self.name} disconnected", self._agent_id, "device")
 
     def _handle(self, message) -> None:
         chats, agent_id = self._host.chats, self._agent_id

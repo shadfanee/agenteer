@@ -1,7 +1,116 @@
 <script lang="ts">
+	import { toast } from 'svelte-sonner';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import LogTable from '#lib/components/LogTable.svelte';
-	import { logs } from '#lib/host.svelte.js';
+	import AgentForm from '../AgentForm.svelte';
+	import AddDevice from './AddDevice.svelte';
+	import PasswordDialog from './PasswordDialog.svelte';
+	import Photo from './Photo.svelte';
+	import { attempt } from '#lib/attempt.js';
+	import Section from '#lib/components/Section.svelte';
+	import StatusDot from '#lib/components/StatusDot.svelte';
+	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { agents, connectionTitles, removeAgent, renameAgent, server, turnOffPassword } from '#lib/host.svelte.js';
+
+	const id = $derived(page.params.id ?? '');
+	const agent = $derived(agents.find((agent) => agent.id === id));
+
+	let isAddingDevice = $state(false);
+	let isSettingPassword = $state(false);
+	let isRemoving = $state(false);
+
+	const turnOff = () => attempt(turnOffPassword(id), 'Password turned off. Devices already added stay added.');
+
+	async function save(name: string) {
+		await renameAgent(id, name);
+		toast.success('Profile saved');
+	}
+
+	async function remove() {
+		const removed = id;
+		isRemoving = false;
+		await goto('/agents/'); // first, so this page doesn't show that the agent is missing
+		await attempt(removeAgent(removed));
+	}
 </script>
 
-<LogTable entries={logs.filter((entry) => entry.agentId === page.params.id)} />
+{#if agent}
+	<Section title="Connection">
+		{#if server.address.startsWith('localhost')}
+			<p class="mb-3 rounded-lg border bg-card p-4 text-sm">
+				Phones can't reach <span class="font-medium">localhost</span>. First
+				<a href="/settings/" class="underline underline-offset-4">set this server's address</a>.
+			</p>
+		{/if}
+		<div class="divide-y rounded-lg border bg-card text-sm">
+			<dl class="grid gap-x-6 gap-y-1 p-4 sm:grid-cols-[6rem_1fr] sm:gap-y-2">
+				<dt class="text-muted-foreground">Address</dt>
+				<dd class="break-all">{agent.address}</dd>
+				<dt class="text-muted-foreground">Type</dt>
+				<dd>{connectionTitles[agent.connection]}</dd>
+			</dl>
+			<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
+				<div class="min-w-0 flex-1 basis-60">
+					<h3 class="font-medium">QR code</h3>
+					<p class="mt-0.5 text-muted-foreground">Scan it in the app to add {agent.name}. Each code adds one device and lasts 10 minutes.</p>
+				</div>
+				<Button onclick={() => (isAddingDevice = true)}>Show QR code</Button>
+			</div>
+			<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
+				<div class="min-w-0 flex-1 basis-60">
+					<h3 class="flex items-center gap-2 font-medium">
+						Password
+						<span class="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+							<StatusDot color={agent.hasPassword ? 'green' : 'gray'} />{agent.hasPassword ? 'On' : 'Off'}
+						</span>
+					</h3>
+					<p class="mt-0.5 text-muted-foreground">Enter the address above and the password in the app.</p>
+				</div>
+				<div class="flex gap-2">
+					{#if agent.hasPassword}
+						<Button variant="outline" onclick={turnOff}>Turn off</Button>
+						<Button variant="outline" onclick={() => (isSettingPassword = true)}>Change</Button>
+					{:else}
+						<Button variant="outline" onclick={() => (isSettingPassword = true)}>Set password</Button>
+					{/if}
+				</div>
+			</div>
+		</div>
+	</Section>
+
+	<Section title="Profile">
+		<div class="grid gap-4 rounded-lg border bg-card p-4">
+			<Photo {agent} />
+			<AgentForm name={agent.name} {save}>
+				{#snippet children(isSaving)}
+					<dl class="grid gap-x-6 gap-y-1 sm:grid-cols-[6rem_1fr]">
+						<dt class="text-muted-foreground">ID</dt>
+						<dd class="font-mono text-xs leading-5 break-all">{agent.id}</dd>
+					</dl>
+					<div class="flex justify-end"><Button type="submit" disabled={isSaving}>Save</Button></div>
+				{/snippet}
+			</AgentForm>
+		</div>
+	</Section>
+
+	<div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border bg-card p-4 text-sm">
+		<p>Remove this agent from Agenteller</p>
+		<Button variant="destructive" onclick={() => (isRemoving = true)}>Remove</Button>
+	</div>
+
+	<AddDevice {agent} bind:open={isAddingDevice} />
+	<PasswordDialog {agent} bind:open={isSettingPassword} />
+	<AlertDialog.Root bind:open={isRemoving}>
+		<AlertDialog.Content>
+			<AlertDialog.Header>
+				<AlertDialog.Title>Remove {agent.name}?</AlertDialog.Title>
+				<AlertDialog.Description>Its devices and chats are deleted from this server. This can't be undone.</AlertDialog.Description>
+			</AlertDialog.Header>
+			<AlertDialog.Footer>
+				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+				<AlertDialog.Action variant="destructive" onclick={remove}>Remove</AlertDialog.Action>
+			</AlertDialog.Footer>
+		</AlertDialog.Content>
+	</AlertDialog.Root>
+{/if}

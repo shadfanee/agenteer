@@ -17,3 +17,19 @@ export function duration(since: Date, now: number): string {
 }
 
 export const formatDate = (date: Date) => calendar.format(date);
+
+const day = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'long', day: 'numeric' });
+const dayAndYear = new Intl.DateTimeFormat('en', { dateStyle: 'long' });
+const time = new Intl.DateTimeFormat('en', { timeStyle: 'short' });
+
+/** Such as "Today" or "Monday, December 28". */
+export function formatDay(date: Date): string {
+	const today = new Date();
+	const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+	if (date.toDateString() === today.toDateString()) return 'Today';
+	if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+	return (date.getFullYear() === today.getFullYear() ? day : dayAndYear).format(date);
+}
+
+/** Such as "9:01 PM". */
+export const formatTime = (date: Date) => time.format(date);

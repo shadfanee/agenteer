@@ -12,9 +12,9 @@
 	const back = { title: 'Agents', path: '/agents/' };
 	const agent = $derived(agents.find((agent) => agent.id === page.params.id));
 	const tabs = $derived([
-		{ title: 'Logs', path: `/agents/${page.params.id}/` },
-		{ title: 'Devices', path: `/agents/${page.params.id}/devices/` },
-		{ title: 'Settings', path: `/agents/${page.params.id}/settings/` }
+		{ title: 'Overview', path: `/agents/${page.params.id}/` },
+		{ title: 'Connected devices', path: `/agents/${page.params.id}/devices/` },
+		{ title: 'Logs', path: `/agents/${page.params.id}/logs/` }
 	]);
 </script>
 

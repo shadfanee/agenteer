@@ -4,6 +4,7 @@ import sqlite3
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value ANY) STRICT;
@@ -56,10 +57,13 @@ CREATE TABLE IF NOT EXISTS logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     date TEXT NOT NULL,
     text TEXT NOT NULL,
-    agent_id TEXT REFERENCES agents ON DELETE SET NULL
+    agent_id TEXT REFERENCES agents ON DELETE SET NULL,
+    kind TEXT NOT NULL DEFAULT 'agent'
 ) STRICT;
 """
 LOGS_KEPT = 5000
+
+type LogKind = Literal["agent", "device", "security"]
 
 
 def now() -> str:
@@ -76,9 +80,24 @@ class Database:
         self.connection.execute("PRAGMA synchronous = NORMAL")
         self.connection.executescript(SCHEMA)
         with self.connection:
+            self._add_log_kinds()
             # Passwords kept in the older form can't be used anymore and have to be set again.
             self.connection.execute("UPDATE agents SET password_hash = NULL WHERE password_hash NOT LIKE '%.%.%'")
             self.connection.execute("INSERT OR IGNORE INTO meta VALUES ('store_id', ?), ('change', 0)", [str(uuid.uuid4())])
+
+    def _add_log_kinds(self) -> None:
+        """For a database from before logs had a kind. The old ones get theirs from their text."""
+        if any(column["name"] == "kind" for column in self.connection.execute("PRAGMA table_info(logs)")):
+            return
+        self.connection.execute("ALTER TABLE logs ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent'")
+        self.connection.execute(
+            """UPDATE logs SET kind = 'security' WHERE text IN ('Password set', 'Password turned off',
+               'A device wasn''t let in', 'Password login was turned off after too many wrong passwords')"""
+        )
+        self.connection.execute(
+            """UPDATE logs SET kind = 'device' WHERE agent_id IS NOT NULL AND text NOT LIKE 'Renamed to %'
+               AND (text LIKE '% connected' OR text LIKE '% disconnected' OR text LIKE '% was removed')"""
+        )
 
     def __enter__(self) -> sqlite3.Connection:
         """`with database as db:` saves everything in the block, or nothing if it fails."""
@@ -106,7 +125,7 @@ class Database:
         self.connection.execute("UPDATE meta SET value = value + 1 WHERE key = 'change'")
         return self.meta("change")
 
-    def log(self, text: str, agent_id: str | None = None) -> None:
+    def log(self, text: str, agent_id: str | None = None, kind: LogKind = "agent") -> None:
         with self as db:
-            db.execute("INSERT INTO logs (date, text, agent_id) VALUES (?, ?, ?)", [now(), text, agent_id])
+            db.execute("INSERT INTO logs (date, text, agent_id, kind) VALUES (?, ?, ?, ?)", [now(), text, agent_id, kind])
             db.execute("DELETE FROM logs WHERE id <= (SELECT MAX(id) FROM logs) - ?", [LOGS_KEPT])
