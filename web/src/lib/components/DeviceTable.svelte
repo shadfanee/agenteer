@@ -37,6 +37,7 @@
 				<Table.Head class="pl-4">Name</Table.Head>
 				{#if showsAgent}<Table.Head class="hidden sm:table-cell">Agent</Table.Head>{/if}
 				<Table.Head>Status</Table.Head>
+				<Table.Head class="hidden sm:table-cell">IP address</Table.Head>
 				<Table.Head class="hidden sm:table-cell">Added</Table.Head>
 				<Table.Head><span class="sr-only">Actions</span></Table.Head>
 			</Table.Row>
@@ -49,8 +50,9 @@
 							{#if isComputer(device)}<Monitor class="size-4 shrink-0" />{:else}<Smartphone class="size-4 shrink-0" />{/if}
 							<span>
 								{device.name}
-								<!-- On a phone there is no room for a column. -->
+								<!-- On a phone there is no room for columns. -->
 								{#if showsAgent}<span class="block text-xs font-normal text-muted-foreground sm:hidden">{nameOf(device.agentId)}</span>{/if}
+								{#if device.ip}<span class="block text-xs font-normal text-muted-foreground tabular-nums sm:hidden">{device.ip}</span>{/if}
 							</span>
 						</span>
 					</Table.Cell>
@@ -65,6 +67,7 @@
 							{device.isOnline ? 'Connected' : `Last connected ${timeAgo(device.lastConnected)}`}
 						</span>
 					</Table.Cell>
+					<Table.Cell class="hidden text-muted-foreground tabular-nums sm:table-cell">{device.ip || 'Unknown'}</Table.Cell>
 					<Table.Cell class="hidden text-muted-foreground sm:table-cell">{formatDate(device.added)}</Table.Cell>
 					<Table.Cell class="pr-4 text-right">
 						<Button variant="destructive" size="sm" onclick={() => askToRemove(device)} aria-label="Remove {device.name} from {nameOf(device.agentId)}">
@@ -74,7 +77,7 @@
 				</Table.Row>
 			{:else}
 				<Table.Row>
-					<Table.Cell colspan={showsAgent ? 5 : 4} class="py-8 text-center text-muted-foreground">No devices yet</Table.Cell>
+					<Table.Cell colspan={showsAgent ? 6 : 5} class="py-8 text-center text-muted-foreground">No devices yet</Table.Cell>
 				</Table.Row>
 			{/each}
 		</Table.Body>

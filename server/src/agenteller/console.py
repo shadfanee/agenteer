@@ -59,6 +59,7 @@ def create_console(host: "Host") -> APIRouter:
                     "id": row["id"],
                     "agentId": row["agent_id"],
                     "name": row["name"],
+                    "ip": row["ip"],
                     "added": row["added"],
                     "lastConnected": row["last_connected"],
                     "isOnline": host.devices.is_connected(row["agent_id"], row["id"]),

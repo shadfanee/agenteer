@@ -133,7 +133,7 @@ class Connection:
         agent = host.agents.find(self._agent_id)
         if not agent or not host.database.one("SELECT 1 FROM devices WHERE id = ?", self.id):
             return  # removed while it was logging in
-        devices.connected(host.database, self.id, self.name)
+        devices.connected(host.database, self.id, self.name, self._address)
         if self._added_with:
             detail = f"From {self._address}, with {'an invite' if self._added_with == 'invite' else 'the password'}."
             host.database.log(f"{self.name} was added", self._agent_id, "device", detail)

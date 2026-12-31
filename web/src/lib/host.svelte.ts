@@ -22,7 +22,10 @@ export interface Agent {
 export interface Device {
 	id: string;
 	agentId: string;
+	/** What the app calls the device. */
 	name: string;
+	/** Where it last connected from. Empty if it hasn't since the server began keeping this. */
+	ip: string;
 	added: Date;
 	lastConnected: Date;
 	isOnline: boolean;
@@ -64,7 +67,7 @@ export const logs = $state<LogEntry[]>([]);
 export const server = $state({ address: '', port: 0, isLoaded: false, isReachable: true });
 
 export const isRunning = (agent: Agent) => agent.state !== 'offline';
-export const isComputer = (device: Device) => /mac/i.test(device.name);
+export const isComputer = (device: Device) => /\b(i?mac|macbook)\b/i.test(device.name) && !/iphone|ipad/i.test(device.name);
 export const photoOf = (agent: Agent) => agent.photoId && `/api/agents/${agent.id}/photo/${agent.photoId}`;
 
 // Keeping up to date

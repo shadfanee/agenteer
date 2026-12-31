@@ -7,7 +7,8 @@ import pytest
 from device import Key, PasswordProof, read_token
 from starlette.websockets import WebSocketDisconnect
 
-from agenteller.access import invites, password
+from agenteller.access import devices, invites, password
+from agenteller.database import Database
 from agenteller.encoding import from_base64url
 
 
@@ -416,3 +417,22 @@ def test_replies_are_interrupted_by_a_restart(host, tmp_path):
     store.interrupt_all()
     row = store.message("reply")
     assert row["state"] == "interrupted" and row["text"] == "Half an ans"
+
+
+def test_the_console_shows_where_a_device_connected_from(client, phone):
+    device = client.get("/api/state").json()["devices"][0]
+    assert (device["name"], device["ip"], device["isOnline"]) == ("iPhone", "testclient", True)
+
+
+def test_devices_from_before_they_had_an_ip_are_kept(tmp_path):
+    file = tmp_path / "old.db"
+    database = Database(file)
+    database.connection.execute("ALTER TABLE devices DROP COLUMN ip")
+    with database as db:
+        db.execute("INSERT INTO agents (id, name, path, connection) VALUES ('a', 'Atlas', 'atlas', 'pretend')")
+        db.execute("INSERT INTO devices VALUES ('d', 'a', x'01', 'iPhone', 'then', 'then')")
+    database.connection.close()
+    database = Database(file)
+    devices.connected(database, "d", "Sam's iPhone", "10.0.0.38")
+    device = database.one("SELECT * FROM devices")
+    assert (device["name"], device["ip"], device["added"]) == ("Sam's iPhone", "10.0.0.38", "then")

@@ -17,16 +17,18 @@ def add(database: Database, agent_id: str, public_key: bytes) -> str | None:
     try:
         with database as db:
             db.execute(
-                "INSERT INTO devices VALUES (?, ?, ?, 'New device', ?, ?)", [device_id, agent_id, public_key, now(), now()]
+                """INSERT INTO devices (id, agent_id, public_key, name, added, last_connected)
+                   VALUES (?, ?, ?, 'New device', ?, ?)""",
+                [device_id, agent_id, public_key, now(), now()],
             )
     except sqlite3.IntegrityError:
         return None
     return device_id
 
 
-def connected(database: Database, device_id: str, name: str) -> None:
+def connected(database: Database, device_id: str, name: str, ip: str) -> None:
     with database as db:
-        db.execute("UPDATE devices SET name = ?, last_connected = ? WHERE id = ?", [name, now(), device_id])
+        db.execute("UPDATE devices SET name = ?, ip = ?, last_connected = ? WHERE id = ?", [name, ip, now(), device_id])
 
 
 def disconnected(database: Database, device_id: str) -> None:

@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS devices (
     public_key BLOB NOT NULL UNIQUE,
     name TEXT NOT NULL,
     added TEXT NOT NULL,
-    last_connected TEXT NOT NULL
+    last_connected TEXT NOT NULL,
+    ip TEXT NOT NULL DEFAULT ''
 ) STRICT;
 CREATE TABLE IF NOT EXISTS invites (
     hash BLOB PRIMARY KEY,
@@ -81,14 +82,18 @@ class Database:
         self.connection.execute("PRAGMA synchronous = NORMAL")
         self.connection.executescript(SCHEMA)
         with self.connection:
-            columns = [column["name"] for column in self.connection.execute("PRAGMA table_info(logs)")]
-            if "kind" not in columns:
+            if not self._has_column("logs", "kind"):
                 self._add_log_kinds()
-            if "detail" not in columns:
+            if not self._has_column("logs", "detail"):
                 self._add_log_details()
+            if not self._has_column("devices", "ip"):
+                self.connection.execute("ALTER TABLE devices ADD COLUMN ip TEXT NOT NULL DEFAULT ''")
             # Passwords kept in the older form can't be used anymore and have to be set again.
             self.connection.execute("UPDATE agents SET password_hash = NULL WHERE password_hash NOT LIKE '%.%.%'")
             self.connection.execute("INSERT OR IGNORE INTO meta VALUES ('store_id', ?), ('change', 0)", [str(uuid.uuid4())])
+
+    def _has_column(self, table: str, name: str) -> bool:
+        return any(column["name"] == name for column in self.connection.execute(f"PRAGMA table_info({table})"))
 
     def _add_log_kinds(self) -> None:
         """For a database from before logs had a kind. The old ones get theirs from their text."""
