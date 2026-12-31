@@ -8,7 +8,7 @@
 	<a href="/" class="flex h-10 items-center gap-2.5 font-semibold outline-none focus-visible:underline">
 		<!-- The bar is dark in both themes, so the white icon is the one that stands out. -->
 		<img src="/favicon-light.svg" alt="" class="size-6" />
-		Agenteer
+		Agenteller
 	</a>
 	{@render children?.()}
 </header>

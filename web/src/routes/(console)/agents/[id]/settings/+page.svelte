@@ -44,7 +44,7 @@
 	</div>
 
 	<div class="mt-6 flex max-w-xl flex-wrap items-center justify-between gap-4 rounded-lg border bg-card p-4 text-sm">
-		<p>Remove this agent from Agenteer</p>
+		<p>Remove this agent from Agenteller</p>
 		<Button variant="destructive" onclick={() => (isRemoving = true)}>Remove</Button>
 	</div>
 

@@ -20,7 +20,7 @@
 	}
 </script>
 
-<svelte:head><title>Sign in · Agenteer</title></svelte:head>
+<svelte:head><title>Sign in · Agenteller</title></svelte:head>
 
 <div class="flex min-h-dvh flex-col">
 	<TopBar>

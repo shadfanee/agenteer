@@ -7,11 +7,11 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from agenteer.access import devices, invites, password
-from agenteer.access.password import Context
-from agenteer.database import Database
-from agenteer.encoding import base64url
-from agenteer.messages import Login, Preview
+from agenteller.access import devices, invites, password
+from agenteller.access.password import Context
+from agenteller.database import Database
+from agenteller.encoding import base64url
+from agenteller.messages import Login, Preview
 
 PURPOSE = b"agent-login-v1"
 

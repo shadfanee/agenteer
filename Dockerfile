@@ -18,12 +18,12 @@ RUN uv sync --locked --no-dev
 
 # What runs: Python, the server and the built files, without Node or uv.
 FROM python:3.12-slim
-RUN useradd --uid 10001 --no-create-home agenteer && install -d -o agenteer -g agenteer /data
+RUN useradd --uid 10001 --no-create-home agenteller && install -d -o agenteller -g agenteller /data
 COPY --from=server /app/server /app/server
 COPY --from=web /app/web/build /app/web/build
 ENV PATH=/app/server/.venv/bin:$PATH XDG_CONFIG_HOME=/data PYTHONDONTWRITEBYTECODE=1
-USER agenteer
+USER agenteller
 VOLUME /data
 EXPOSE 8420 8443
-ENTRYPOINT ["agenteer", "--host", "0.0.0.0"]
+ENTRYPOINT ["agenteller", "--host", "0.0.0.0"]
 CMD ["--port", "8420", "--device-port", "8443"]

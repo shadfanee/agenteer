@@ -8,7 +8,7 @@ import secrets
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from agenteer.encoding import base64url, from_base64url
+from agenteller.encoding import base64url, from_base64url
 
 
 class Key:

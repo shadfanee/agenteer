@@ -19,7 +19,7 @@ class Settings:
 
 def folder() -> Path:
     """Where the settings, the chats and the certificate are kept."""
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agenteer"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agenteller"
 
 
 def settings_file() -> Path:

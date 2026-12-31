@@ -30,7 +30,7 @@ def load_or_create(file: Path) -> Certificate:
 
 def _create(file: Path) -> None:
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Agenteer")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Agenteller")])
     start = datetime.now(UTC) - timedelta(days=1)  # in case a device's clock is behind
     certificate = (
         x509.CertificateBuilder()

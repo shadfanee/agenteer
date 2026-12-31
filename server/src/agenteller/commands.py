@@ -1,4 +1,4 @@
-"""The `agenteer` command."""
+"""The `agenteller` command."""
 
 import argparse
 import asyncio
@@ -9,14 +9,14 @@ import sys
 
 import uvicorn
 
-from agenteer import settings
-from agenteer.server import HOST, WEB_FOLDER, Host, create_app, create_device_app
+from agenteller import settings
+from agenteller.server import HOST, WEB_FOLDER, Host, create_app, create_device_app
 
 LARGEST_MESSAGE = 1_000_000  # bytes, as in docs/protocol.md
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="agenteer", description="Runs the Agenteer server.")
+    parser = argparse.ArgumentParser(prog="agenteller", description="Runs the Agenteller server.")
     parser.add_argument("command", nargs="?", choices=["run", "setup"], default="run", help="setup asks for the ports again")
     parser.add_argument("--port", type=port_argument, help="use this port for the web console once, without saving it")
     parser.add_argument("--device-port", type=port_argument, help="use this port for devices once, without saving it")
@@ -45,7 +45,7 @@ def run(arguments: argparse.Namespace) -> None:
         try:
             chosen = settings.load() or (set_up() if port is None else settings.Settings())
         except (ValueError, KeyError, TypeError):
-            sys.exit(f"{settings.settings_file()} can't be read. Run `agenteer setup` to choose the ports again.")
+            sys.exit(f"{settings.settings_file()} can't be read. Run `agenteller setup` to choose the ports again.")
         port, device_port = port or chosen.port, device_port or chosen.device_port
     if not (WEB_FOLDER / "index.html").is_file():
         sys.exit("The web console hasn't been built. Run `npm install && npm run build` in the web folder.")
@@ -53,7 +53,7 @@ def run(arguments: argparse.Namespace) -> None:
         sys.exit("The web console and the devices need different ports.")
     for number, host in ((port, arguments.host), (device_port, "0.0.0.0")):
         if not is_free(number, host):
-            sys.exit(f"Port {number} is already in use. Run `agenteer setup` to choose another.")
+            sys.exit(f"Port {number} is already in use. Run `agenteller setup` to choose another.")
     asyncio.run(serve(port, device_port, arguments.host, arguments.address or f"localhost:{device_port}"))
 
 
@@ -76,7 +76,7 @@ async def serve(port: int, device_port: int, host: str, address: str) -> None:
     devices.config.load()
     devices.config.ssl.minimum_version = ssl.TLSVersion.TLSv1_3
     shared.start()
-    print(f"Agenteer is at http://localhost:{port}\nDevices connect to {shared.address}", flush=True)
+    print(f"Agenteller is at http://localhost:{port}\nDevices connect to {shared.address}", flush=True)
     # When one stops, such as after Ctrl-C, the other stops too.
     running = [asyncio.create_task(server.serve()) for server in (console, devices)]
     await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
@@ -87,7 +87,7 @@ async def serve(port: int, device_port: int, host: str, address: str) -> None:
 
 def set_up() -> settings.Settings:
     if not sys.stdin.isatty():
-        sys.exit("Run `agenteer setup` in a terminal to choose the ports, or pass --port.")
+        sys.exit("Run `agenteller setup` in a terminal to choose the ports, or pass --port.")
     port = ask_for_port("Which port should the web console use?", settings.DEFAULT_PORT)
     device_port = ask_for_port("Which port should devices connect to?", settings.DEFAULT_DEVICE_PORT, "0.0.0.0", other=port)
     chosen = settings.Settings(port, device_port)

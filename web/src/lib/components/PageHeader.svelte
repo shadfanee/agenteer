@@ -17,7 +17,7 @@
 	let { title, description, back, status, children }: Props = $props();
 </script>
 
-<svelte:head><title>{title} · Agenteer</title></svelte:head>
+<svelte:head><title>{title} · Agenteller</title></svelte:head>
 
 <header class="mb-6 flex flex-wrap items-end justify-between gap-4">
 	<div class="min-w-0">

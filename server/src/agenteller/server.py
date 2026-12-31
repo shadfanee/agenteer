@@ -12,14 +12,14 @@ from starlette.routing import WebSocketRoute
 from starlette.types import Scope
 from starlette.websockets import WebSocket
 
-from agenteer.access import certificate
-from agenteer.access.login import FailedLogins
-from agenteer.agents.registry import Agents
-from agenteer.chats.store import ChatStore
-from agenteer.chats.sync import Chats, Devices
-from agenteer.connection import Connection
-from agenteer.console import create_console, only_this_site
-from agenteer.database import Database
+from agenteller.access import certificate
+from agenteller.access.login import FailedLogins
+from agenteller.agents.registry import Agents
+from agenteller.chats.store import ChatStore
+from agenteller.chats.sync import Chats, Devices
+from agenteller.connection import Connection
+from agenteller.console import create_console, only_this_site
+from agenteller.database import Database
 
 # Only this computer can open the console. In Docker, compose.yaml takes care of that instead.
 HOST = "127.0.0.1"
@@ -35,7 +35,7 @@ class Host:
         self.port = port
         self._first_address = address
         self.certificate = certificate.load_or_create(folder / "certificate.pem")
-        self.database = Database(folder / "agenteer.db")
+        self.database = Database(folder / "agenteller.db")
         self.failed_logins = FailedLogins()
         self.devices = Devices()
         self.agents = Agents(self.database, self._agent_state_changed)
@@ -93,7 +93,7 @@ class Console(StaticFiles):
 
 def create_app(host: Host, web_folder: Path = WEB_FOLDER) -> FastAPI:
     """The web console."""
-    app = FastAPI(title="Agenteer", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Agenteller", docs_url=None, redoc_url=None, openapi_url=None)
     app.middleware("http")(only_this_site)
     # Stops other websites from reaching the console by pointing their own name at this computer.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", HOST])

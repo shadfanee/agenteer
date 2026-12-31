@@ -6,9 +6,9 @@ import sqlite3
 import uuid
 from collections.abc import Callable
 
-from agenteer.agents.agent import Agent
-from agenteer.agents.pretend import PretendAgent
-from agenteer.database import Database
+from agenteller.agents.agent import Agent
+from agenteller.agents.pretend import PretendAgent
+from agenteller.database import Database
 
 KINDS: dict[str, type[Agent]] = {"pretend": PretendAgent}
 LARGEST_PHOTO = 300_000  # bytes

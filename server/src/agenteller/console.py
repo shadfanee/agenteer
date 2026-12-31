@@ -7,11 +7,11 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, StringConstraints
 
-from agenteer.access import devices, invites, password
-from agenteer.agents.registry import LARGEST_PHOTO, NameTaken
+from agenteller.access import devices, invites, password
+from agenteller.agents.registry import LARGEST_PHOTO, NameTaken
 
 if TYPE_CHECKING:
-    from agenteer.server import Host
+    from agenteller.server import Host
 
 LOGS_SHOWN = 200
 

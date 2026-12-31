@@ -3,7 +3,7 @@
 import sqlite3
 import uuid
 
-from agenteer.database import Database, now
+from agenteller.database import Database, now
 
 
 def find(database: Database, agent_id: str, public_key: bytes) -> str | None:

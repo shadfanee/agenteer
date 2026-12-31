@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, ValidationError
 
-from agenteer.encoding import from_base64url
+from agenteller.encoding import from_base64url
 
 ID = Annotated[UUID, AfterValidator(str)]  # always lowercase, however it was sent
 Binary = Annotated[bytes, BeforeValidator(lambda text: from_base64url(text) if isinstance(text, str) else None)]

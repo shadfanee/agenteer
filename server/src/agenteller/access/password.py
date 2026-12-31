@@ -11,9 +11,9 @@ import secrets
 import unicodedata
 from dataclasses import dataclass
 
-from agenteer.database import Database, now
-from agenteer.encoding import base64url, from_base64url
-from agenteer.messages import PasswordProof
+from agenteller.database import Database, now
+from agenteller.encoding import base64url, from_base64url
+from agenteller.messages import PasswordProof
 
 SHORTEST = 12
 WRONG_PER_DAY = 50

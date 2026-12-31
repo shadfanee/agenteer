@@ -1,5 +1,5 @@
 // Stands in for the real sign-in until the server has one. It protects nothing.
-const key = 'agenteer.preview-session';
+const key = 'agenteller.preview-session';
 
 export const session = {
 	isSignedIn: () => sessionStorage.getItem(key) !== null,

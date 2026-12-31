@@ -8,10 +8,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from agenteer.agents.agent import Agent
-from agenteer.agents.registry import Agents
-from agenteer.chats.store import ChatStore, to_message
-from agenteer.messages import Cancel, Delete, HistoryRequest, Refused, Rename, UserMessage
+from agenteller.agents.agent import Agent
+from agenteller.agents.registry import Agents
+from agenteller.chats.store import ChatStore, to_message
+from agenteller.messages import Cancel, Delete, HistoryRequest, Refused, Rename, UserMessage
 
 LONGEST_REPLY = 200_000  # characters
 log = logging.getLogger(__name__)

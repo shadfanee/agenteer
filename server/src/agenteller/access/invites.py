@@ -5,8 +5,8 @@ import json
 import secrets
 import time
 
-from agenteer.database import Database
-from agenteer.encoding import base64url
+from agenteller.database import Database
+from agenteller.encoding import base64url
 
 LIFETIME = 10 * 60  # seconds
 

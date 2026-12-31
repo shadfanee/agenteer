@@ -3,7 +3,7 @@
 import json
 import sqlite3
 
-from agenteer.database import Database, now
+from agenteller.database import Database, now
 
 TITLE_LENGTH = 60
 LARGEST_HISTORY = 900_000  # bytes, to stay under the protocol's 1 MB

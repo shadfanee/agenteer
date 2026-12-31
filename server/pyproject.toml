@@ -1,12 +1,12 @@
 [project]
-name = "agenteer"
+name = "agenteller"
 version = "0.1.0"
-description = "Connects your agent to the Agenteer apps and serves its web console"
+description = "Connects your agent to the Agenteller apps and serves its web console"
 requires-python = ">=3.12"
 dependencies = ["cryptography", "fastapi", "uvicorn", "websockets"]
 
 [project.scripts]
-agenteer = "agenteer.commands:main"
+agenteller = "agenteller.commands:main"
 
 [dependency-groups]
 dev = ["httpx2", "pytest"]

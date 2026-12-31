@@ -7,8 +7,8 @@ import pytest
 from device import Key, PasswordProof, read_token
 from starlette.websockets import WebSocketDisconnect
 
-from agenteer.access import invites, password
-from agenteer.encoding import from_base64url
+from agenteller.access import invites, password
+from agenteller.encoding import from_base64url
 
 
 @pytest.fixture
@@ -278,7 +278,7 @@ def test_sending_twice_gives_one_reply(phone):
 
 
 def test_one_reply_at_a_time_and_cancel(phone, monkeypatch):
-    monkeypatch.setattr("agenteer.agents.pretend.PretendAgent.PER_WORD", 5)
+    monkeypatch.setattr("agenteller.agents.pretend.PretendAgent.PER_WORD", 5)
     chat, _ = phone.say("Hi")
     phone.next("message")
     reply = phone.next("message")["message"]["message_id"]
@@ -341,7 +341,7 @@ def test_catches_up_after_being_away(client, host, agent):
 
 
 def test_stopping_the_agent_interrupts_its_reply(client, phone, agent, monkeypatch):
-    monkeypatch.setattr("agenteer.agents.pretend.PretendAgent.PER_WORD", 5)
+    monkeypatch.setattr("agenteller.agents.pretend.PretendAgent.PER_WORD", 5)
     phone.say("Hi")
     phone.next("message"), phone.next("message"), phone.next("chats")
     client.post(f"/api/agents/{agent}/stop")
@@ -405,7 +405,7 @@ def test_answers_requests_it_cannot_do(phone, message, code):
 
 
 def test_replies_are_interrupted_by_a_restart(host, tmp_path):
-    from agenteer.chats.store import ChatStore
+    from agenteller.chats.store import ChatStore
 
     store = ChatStore(host.database)
     agent_id = "a"

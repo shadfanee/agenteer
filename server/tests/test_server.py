@@ -2,7 +2,7 @@ import socket
 
 import pytest
 
-from agenteer import commands, settings
+from agenteller import commands, settings
 
 
 def test_serves_the_console_and_its_port(client):

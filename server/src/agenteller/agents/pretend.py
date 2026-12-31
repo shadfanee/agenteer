@@ -4,7 +4,7 @@ import asyncio
 import re
 from collections.abc import AsyncIterator
 
-from agenteer.agents.agent import Agent
+from agenteller.agents.agent import Agent
 
 
 class PretendAgent(Agent):
@@ -23,7 +23,7 @@ class PretendAgent(Agent):
         quote = text if len(text) <= 300 else text[:300] + "…"
         answer = (
             f"Hi, I'm **{self.name}**, a pretend agent. You said:\n\n{quote}\n\n"
-            "I can't really think, but this message went from your device to Agenteer, on to me, "
+            "I can't really think, but this message went from your device to Agenteller, on to me, "
             "and back again one word at a time. The connection works!"
         )
         for word in re.findall(r"\S+\s*", answer):

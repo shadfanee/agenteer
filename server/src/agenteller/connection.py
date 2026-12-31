@@ -7,15 +7,15 @@ from typing import TYPE_CHECKING
 
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from agenteer.access import devices, login, password
-from agenteer.access.password import Context
-from agenteer.encoding import base64url
-from agenteer.messages import (
+from agenteller.access import devices, login, password
+from agenteller.access.password import Context
+from agenteller.encoding import base64url
+from agenteller.messages import (
     Cancel, Delete, Hello, HistoryRequest, Login, PhotoRequest, Preview, Refused, Rename, UserMessage, parse,
 )  # fmt: skip
 
 if TYPE_CHECKING:
-    from agenteer.server import Host
+    from agenteller.server import Host
 
 VERSION = 1
 LOGIN_TIME = 10  # seconds

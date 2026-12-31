@@ -1,4 +1,4 @@
-"""What Agenteer needs from any agent. Each kind of agent is a subclass."""
+"""What Agenteller needs from any agent. Each kind of agent is a subclass."""
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable

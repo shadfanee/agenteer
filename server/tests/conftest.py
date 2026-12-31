@@ -1,8 +1,8 @@
 import pytest
 from starlette.testclient import TestClient
 
-from agenteer.agents.pretend import PretendAgent
-from agenteer.server import Host, create_app, create_device_app
+from agenteller.agents.pretend import PretendAgent
+from agenteller.server import Host, create_app, create_device_app
 
 
 @pytest.fixture(autouse=True)

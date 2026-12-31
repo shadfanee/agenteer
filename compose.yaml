@@ -1,16 +1,16 @@
 services:
-  agenteer:
+  agenteller:
     build: .
-    image: agenteer
+    image: agenteller
     command:
-      - --port=${AGENTEER_PORT:-8420}
-      - --device-port=${AGENTEER_DEVICE_PORT:-8443}
-      - --address=${AGENTEER_ADDRESS:-localhost:8443}
+      - --port=${AGENTELLER_PORT:-8420}
+      - --device-port=${AGENTELLER_DEVICE_PORT:-8443}
+      - --address=${AGENTELLER_ADDRESS:-localhost:8443}
     ports:
       # 127.0.0.1 keeps the console private to this computer.
-      - "127.0.0.1:${AGENTEER_PORT:-8420}:${AGENTEER_PORT:-8420}"
+      - "127.0.0.1:${AGENTELLER_PORT:-8420}:${AGENTELLER_PORT:-8420}"
       # Devices come from outside this computer. They only get in with a key that was added in the console.
-      - "${AGENTEER_DEVICE_PORT:-8443}:${AGENTEER_DEVICE_PORT:-8443}"
+      - "${AGENTELLER_DEVICE_PORT:-8443}:${AGENTELLER_DEVICE_PORT:-8443}"
     volumes:
       - data:/data
     extra_hosts:
@@ -22,7 +22,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${AGENTEER_PORT:-8420}/api/server', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${AGENTELLER_PORT:-8420}/api/server', timeout=3)"]
       interval: 30s
       timeout: 5s
       start_period: 10s
