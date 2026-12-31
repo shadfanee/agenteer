@@ -79,7 +79,7 @@ def create_console(host: "Host") -> APIRouter:
     ) -> dict:
         """One page of the logs that match every filter, newest first."""
         matches = """FROM logs WHERE (?1 IS NULL OR agent_id = ?1) AND (?2 IS NULL OR kind = ?2)
-                     AND instr(lower(text), lower(?3)) > 0"""
+                     AND instr(lower(text || ' ' || detail), lower(?3)) > 0"""
         filters = [agent, kind, search.strip()]
         rows = host.database.all(
             f"SELECT * {matches} ORDER BY id DESC LIMIT ?4 OFFSET ?5", *filters, LOGS_PER_PAGE, (page - 1) * LOGS_PER_PAGE
@@ -156,6 +156,8 @@ def create_console(host: "Host") -> APIRouter:
         token = invites.create(
             host.database, agent_id, agent["name"], host.agent_address(agent), host.certificate.fingerprint
         )
+        detail = f"It adds one device and lasts {invites.LIFETIME // 60} minutes."
+        host.database.log("Invite created", agent_id, "security", detail)
         return {"token": token, "lifetime": invites.LIFETIME}
 
     @api.put("/agents/{agent_id}/password", status_code=204)
@@ -164,13 +166,16 @@ def create_console(host: "Host") -> APIRouter:
         if problem := password.problem(new.password, agent["name"]):
             raise HTTPException(422, problem)
         await password.save(host.database, agent_id, new.password)
-        host.database.log("Password set", agent_id, "security")
+        if agent["password_hash"]:
+            host.database.log("Password changed", agent_id, "security", "Devices already added stay added.")
+        else:
+            host.database.log("Password set", agent_id, "security", "Devices can be added with it from now on.")
 
     @api.delete("/agents/{agent_id}/password", status_code=204)
     async def turn_off_password(agent_id: str) -> None:
         existing(agent_id)
         password.turn_off(host.database, agent_id)
-        host.database.log("Password turned off", agent_id, "security")
+        host.database.log("Password turned off", agent_id, "security", "Devices already added stay added.")
 
     @api.delete("/devices/{device_id}", status_code=204)
     async def remove_device(device_id: str) -> None:
@@ -179,13 +184,21 @@ def create_console(host: "Host") -> APIRouter:
             raise HTTPException(404, "There is no such device.")
         devices.remove(host.database, device_id)
         host.devices.close(device["agent_id"], device_id)
-        host.database.log(f"{device['name']} was removed", device["agent_id"], "device")
+        detail = "It can't connect until it's added again."
+        host.database.log(f"{device['name']} was removed", device["agent_id"], "device", detail)
 
     return api
 
 
 def _log(row) -> dict:
-    return {"id": row["id"], "date": row["date"], "text": row["text"], "agentId": row["agent_id"], "kind": row["kind"]}
+    return {
+        "id": row["id"],
+        "date": row["date"],
+        "text": row["text"],
+        "detail": row["detail"],
+        "agentId": row["agent_id"],
+        "kind": row["kind"],
+    }
 
 
 def _agent(host: "Host", agent) -> dict:

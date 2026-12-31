@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS logs (
     date TEXT NOT NULL,
     text TEXT NOT NULL,
     agent_id TEXT REFERENCES agents ON DELETE SET NULL,
-    kind TEXT NOT NULL DEFAULT 'agent'
+    kind TEXT NOT NULL DEFAULT 'agent',
+    detail TEXT NOT NULL DEFAULT ''
 ) STRICT;
 """
 LOGS_KEPT = 5000
@@ -80,15 +81,17 @@ class Database:
         self.connection.execute("PRAGMA synchronous = NORMAL")
         self.connection.executescript(SCHEMA)
         with self.connection:
-            self._add_log_kinds()
+            columns = [column["name"] for column in self.connection.execute("PRAGMA table_info(logs)")]
+            if "kind" not in columns:
+                self._add_log_kinds()
+            if "detail" not in columns:
+                self._add_log_details()
             # Passwords kept in the older form can't be used anymore and have to be set again.
             self.connection.execute("UPDATE agents SET password_hash = NULL WHERE password_hash NOT LIKE '%.%.%'")
             self.connection.execute("INSERT OR IGNORE INTO meta VALUES ('store_id', ?), ('change', 0)", [str(uuid.uuid4())])
 
     def _add_log_kinds(self) -> None:
         """For a database from before logs had a kind. The old ones get theirs from their text."""
-        if any(column["name"] == "kind" for column in self.connection.execute("PRAGMA table_info(logs)")):
-            return
         self.connection.execute("ALTER TABLE logs ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent'")
         self.connection.execute(
             """UPDATE logs SET kind = 'security' WHERE text IN ('Password set', 'Password turned off',
@@ -98,6 +101,19 @@ class Database:
             """UPDATE logs SET kind = 'device' WHERE agent_id IS NOT NULL AND text NOT LIKE 'Renamed to %'
                AND (text LIKE '% connected' OR text LIKE '% disconnected' OR text LIKE '% was removed')"""
         )
+
+    def _add_log_details(self) -> None:
+        """For a database from before logs had details. Words the old ones like the new ones."""
+        self.connection.execute("ALTER TABLE logs ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
+        texts = {
+            "Added": "Agent added",
+            "Starting": "Agent is starting",
+            "Ready": "Agent is ready",
+            "Fell asleep": "Agent fell asleep",
+            "Stopped": "Agent stopped",
+        }
+        for old, new in texts.items():
+            self.connection.execute("UPDATE logs SET text = ? WHERE text = ? AND kind = 'agent'", [new, old])
 
     def __enter__(self) -> sqlite3.Connection:
         """`with database as db:` saves everything in the block, or nothing if it fails."""
@@ -125,7 +141,11 @@ class Database:
         self.connection.execute("UPDATE meta SET value = value + 1 WHERE key = 'change'")
         return self.meta("change")
 
-    def log(self, text: str, agent_id: str | None = None, kind: LogKind = "agent") -> None:
+    def log(self, text: str, agent_id: str | None = None, kind: LogKind = "agent", detail: str = "") -> None:
+        """`text` is what happened, and `detail` is more about it in full sentences, such as why."""
         with self as db:
-            db.execute("INSERT INTO logs (date, text, agent_id, kind) VALUES (?, ?, ?, ?)", [now(), text, agent_id, kind])
+            db.execute(
+                "INSERT INTO logs (date, text, agent_id, kind, detail) VALUES (?, ?, ?, ?, ?)",
+                [now(), text, agent_id, kind, detail],
+            )
             db.execute("DELETE FROM logs WHERE id <= (SELECT MAX(id) FROM logs) - ?", [LOGS_KEPT])

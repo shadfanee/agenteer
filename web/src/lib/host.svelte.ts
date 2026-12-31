@@ -35,6 +35,8 @@ export interface LogEntry {
 	id: number;
 	date: Date;
 	text: string;
+	/** More about it, such as why. Can be empty. */
+	detail: string;
 	/** Missing if it isn't about one agent. */
 	agentId: string | null;
 	kind: LogKind;

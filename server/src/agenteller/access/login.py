@@ -11,34 +11,56 @@ from agenteller.access import devices, invites, password
 from agenteller.access.password import Context
 from agenteller.database import Database
 from agenteller.encoding import base64url
-from agenteller.messages import Login, Preview
+from agenteller.messages import Login, PasswordProof, Preview
 
 PURPOSE = b"agent-login-v1"
 
 
-def log_in(database: Database, agent_id: str, login: Login, context: Context) -> str | None:
-    """Returns the device's ID, or None if it isn't let in. Adds the device if it has a good invite or password."""
+class NotLetIn(Exception):
+    """Says why, for the logs. The device isn't told."""
+
+
+BAD_INVITE = "Its invite had expired, was already used, or was for another agent."
+
+
+def log_in(database: Database, agent_id: str, login: Login, context: Context) -> tuple[str, str]:
+    """Returns the device's ID, and what added it: "invite", "password", or "" if it was known. Raises NotLetIn."""
     if not _signed(login, PURPOSE + context.nonce + context.fingerprint):
-        return None
+        raise NotLetIn("Its signature was wrong.")
     if known := devices.find(database, agent_id, login.public_key):
-        return known
+        return known, ""
     if login.invite is not None:
-        may_join = invites.use(database, agent_id, login.invite)
+        if not invites.use(database, agent_id, login.invite):
+            raise NotLetIn(BAD_INVITE)
+        added_with = "invite"
     elif login.password is not None:
-        may_join = password.check(database, agent_id, login.password, context) is not None
+        _check_password(database, agent_id, login.password, context)
+        added_with = "password"
     else:
-        may_join = False
-    return devices.add(database, agent_id, login.public_key) if may_join else None
+        raise NotLetIn("It was never added, or it has been removed.")
+    device_id = devices.add(database, agent_id, login.public_key)
+    if not device_id:
+        raise NotLetIn("Its key is already used for another agent.")
+    return device_id, added_with
 
 
-def preview(database: Database, agent_id: str, request: Preview, context: Context) -> dict[str, str] | None:
-    """What to add to the preview, or None if it isn't allowed. Adds no device, and a wrong password counts like in a login."""
+def preview(database: Database, agent_id: str, request: Preview, context: Context) -> dict[str, str]:
+    """What to add to the preview. Raises NotLetIn. Adds no device, and a wrong password counts like in a login."""
     if request.invite is not None:
-        return {} if invites.is_good(database, agent_id, request.invite) else None
+        if not invites.is_good(database, agent_id, request.invite):
+            raise NotLetIn(BAD_INVITE)
+        return {}
     if request.password is not None:
-        proof = password.check(database, agent_id, request.password, context)
-        return {"proof": base64url(proof)} if proof else None
-    return None
+        return {"proof": base64url(_check_password(database, agent_id, request.password, context))}
+    raise NotLetIn("It had no invite or password.")
+
+
+def _check_password(database: Database, agent_id: str, attempt: PasswordProof, context: Context) -> bytes:
+    is_on = database.one("SELECT 1 FROM agents WHERE id = ? AND password_hash IS NOT NULL", agent_id)
+    proof = password.check(database, agent_id, attempt, context)
+    if not proof:
+        raise NotLetIn("The password was wrong." if is_on else "It used a password, but this agent has none.")
+    return proof
 
 
 def _signed(login: Login, text: bytes) -> bool:
@@ -59,9 +81,11 @@ class FailedLogins:
     def __init__(self) -> None:
         self._times: dict[str, list[float]] = defaultdict(list)
 
-    def add(self, address: str) -> None:
+    def add(self, address: str) -> bool:
+        """Whether the address is refused from now on."""
         self._forget_old()
         self._times[address].append(time.monotonic())
+        return len(self._times[address]) == self.LIMIT
 
     def is_refused(self, address: str) -> bool:
         self._forget_old()

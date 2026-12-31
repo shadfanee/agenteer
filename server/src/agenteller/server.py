@@ -48,6 +48,9 @@ class Host:
         return self.database.meta("address") or self._first_address
 
     def set_address(self, address: str) -> None:
+        if address != self.address:
+            detail = f"It was {self.address}. New invites use the new one."
+            self.database.log(f"Server address changed to {address}", None, "device", detail)
         self.database.set_meta("address", address)
         for agent in self.agents.all():
             self.send_profile(agent["id"])

@@ -93,7 +93,8 @@ def _count_wrong(database: Database, agent_id: str) -> None:
     agent = database.one("SELECT wrong_passwords FROM agents WHERE id = ?", agent_id)
     if agent and agent["wrong_passwords"] >= WRONG_PER_DAY:
         turn_off(database, agent_id)
-        database.log("Password login was turned off after too many wrong passwords", agent_id, "security")
+        detail = f"There were {WRONG_PER_DAY} wrong passwords today. Set a new one to use it again."
+        database.log("Password turned off", agent_id, "security", detail)
 
 
 def _slow_hash(password: str, salt: bytes) -> bytes:

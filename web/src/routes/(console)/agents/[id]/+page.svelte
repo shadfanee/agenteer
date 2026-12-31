@@ -36,6 +36,21 @@
 </script>
 
 {#if agent}
+	<Section title="Profile">
+		<div class="grid gap-4 rounded-lg border bg-card p-4">
+			<Photo {agent} />
+			<AgentForm name={agent.name} {save}>
+				{#snippet children(isSaving)}
+					<dl class="grid gap-x-6 gap-y-1 sm:grid-cols-[6rem_1fr]">
+						<dt class="text-muted-foreground">ID</dt>
+						<dd class="font-mono text-xs leading-5 break-all">{agent.id}</dd>
+					</dl>
+					<div class="flex justify-end"><Button type="submit" disabled={isSaving}>Save</Button></div>
+				{/snippet}
+			</AgentForm>
+		</div>
+	</Section>
+
 	<Section title="Connection">
 		{#if server.address.startsWith('localhost')}
 			<p class="mb-3 rounded-lg border bg-card p-4 text-sm">
@@ -76,21 +91,6 @@
 					{/if}
 				</div>
 			</div>
-		</div>
-	</Section>
-
-	<Section title="Profile">
-		<div class="grid gap-4 rounded-lg border bg-card p-4">
-			<Photo {agent} />
-			<AgentForm name={agent.name} {save}>
-				{#snippet children(isSaving)}
-					<dl class="grid gap-x-6 gap-y-1 sm:grid-cols-[6rem_1fr]">
-						<dt class="text-muted-foreground">ID</dt>
-						<dd class="font-mono text-xs leading-5 break-all">{agent.id}</dd>
-					</dl>
-					<div class="flex justify-end"><Button type="submit" disabled={isSaving}>Save</Button></div>
-				{/snippet}
-			</AgentForm>
 		</div>
 	</Section>
 
