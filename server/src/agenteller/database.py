@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS agents (
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
     path TEXT NOT NULL UNIQUE,
     connection TEXT NOT NULL,
+    settings TEXT NOT NULL DEFAULT '{}',
     is_on INTEGER NOT NULL DEFAULT 1,
     photo BLOB,
     photo_id TEXT,
@@ -101,6 +102,8 @@ class Database:
                 self.connection.execute("ALTER TABLE devices ADD COLUMN ip TEXT NOT NULL DEFAULT ''")
             if not self._has_column("chats", "is_pinned"):
                 self.connection.execute("ALTER TABLE chats ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
+            if not self._has_column("agents", "settings"):
+                self.connection.execute("ALTER TABLE agents ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'")
             # Passwords kept in the older form can't be used anymore and have to be set again.
             self.connection.execute("UPDATE agents SET password_hash = NULL WHERE password_hash NOT LIKE '%.%.%'")
             self.connection.execute("INSERT OR IGNORE INTO meta VALUES ('store_id', ?), ('change', 0)", [str(uuid.uuid4())])

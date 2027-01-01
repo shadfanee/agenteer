@@ -10,7 +10,11 @@ export interface Agent {
 	id: string;
 	name: string;
 	connection: Connection;
+	/** Whether it was started. It can still be offline then, if it can't be reached. */
+	isOn: boolean;
 	state: AgentState;
+	/** Why it can't be reached. Empty if it can, or if it's off. */
+	problem: string;
 	/** What devices use to reach it. It stays the same if the name changes. */
 	address: string;
 	hasPassword: boolean;
@@ -68,7 +72,6 @@ export const devices = $state<Device[]>([]);
 export const logs = $state<LogEntry[]>([]);
 export const server = $state({ address: '', port: 0, allowsPasswords: true, isLoaded: false, isReachable: true });
 
-export const isRunning = (agent: Agent) => agent.state !== 'offline';
 export const isComputer = (device: Device) => /\b(i?mac|macbook)\b/i.test(device.name) && !/iphone|ipad/i.test(device.name);
 export const photoOf = (agent: Agent) => agent.photoId && `/api/agents/${agent.id}/photo/${agent.photoId}`;
 

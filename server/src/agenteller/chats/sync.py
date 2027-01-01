@@ -8,7 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from agenteller.agents.agent import Agent
+from agenteller.agents.agent import Agent, AgentProblem, Request
 from agenteller.agents.registry import Agents
 from agenteller.chats.store import ChatStore, to_message
 from agenteller.messages import Cancel, Delete, HistoryRequest, Pin, Refused, Rename, Retry, UserMessage
@@ -70,6 +70,7 @@ class Chats:
         self._agents = agents
         self._devices = devices
         self._replies: dict[str, Reply] = {}  # by chat: each has one at a time
+        self._forgetting: set[asyncio.Task] = set()  # kept here, or Python could drop them halfway
 
     def replies(self, agent_id: str) -> list[Reply]:
         return [reply for reply in self._replies.values() if reply.agent_id == agent_id]
@@ -99,7 +100,7 @@ class Chats:
         for message_id, change in zip((message.message_id, reply_id), changes, strict=True):
             self._send_message(agent_id, message_id, change)
         self._send_changes(agent_id, changes[0] - 1)
-        self._start(agent, agent_id, message.conversation_id, reply_id, message.text, device)
+        self._start(agent, agent_id, message.conversation_id, reply_id, message.message_id, device)
 
     def retry(self, agent_id: str, device: Device, request: Retry) -> None:
         """Has the last reply written again, in place of the old one."""
@@ -112,7 +113,7 @@ class Chats:
         change = self._store.restart(chat["id"], last["id"])
         self._send_message(agent_id, last["id"], change)
         self._send_changes(agent_id, change - 1)
-        self._start(agent, agent_id, chat["id"], last["id"], self._store.message(last["reply_to"])["text"], device)
+        self._start(agent, agent_id, chat["id"], last["id"], last["reply_to"], device, is_retry=True)
 
     def history(self, agent_id: str, request: HistoryRequest) -> dict:
         answer = self._store.history(self._chat(agent_id, request.conversation_id), request.before, request.limit)
@@ -140,6 +141,17 @@ class Chats:
             self._stop(reply, "stopped", "The chat was deleted.")
         self._store.delete(chat["id"])
         self._send_changes(agent_id, chat["change"])
+        agent = self._agents.running(agent_id)
+        if agent and agent.state != "offline":
+            task = asyncio.create_task(self._forget(agent, chat["id"]))
+            self._forgetting.add(task)
+            task.add_done_callback(self._forgetting.discard)
+
+    async def _forget(self, agent: Agent, chat_id: str) -> None:
+        try:
+            await agent.forget(chat_id)
+        except Exception:
+            log.exception("An agent couldn't forget a chat")
 
     def cancel(self, agent_id: str, request: Cancel) -> None:
         self._chat(agent_id, request.conversation_id)
@@ -160,18 +172,24 @@ class Chats:
 
     def _free_agent(self, agent_id: str, ids: dict) -> Agent:
         agent = self._agents.running(agent_id)
-        if not agent or agent.state == "offline":
+        if not agent:
             raise Refused("agent_unavailable", "The agent isn't running.", **ids)
+        if agent.state == "offline":
+            raise Refused("agent_unavailable", f"{agent.name} can't be reached right now.", **ids)
         if ids["conversation_id"] in self._replies:
             raise Refused("busy", f"{agent.name} is still answering.", **ids)
         return agent
 
     # Replies
 
-    def _start(self, agent: Agent, agent_id: str, chat_id: str, reply_id: str, text: str, device: Device) -> None:
+    def _start(
+        self, agent: Agent, agent_id: str, chat_id: str, reply_id: str, message_id: str, device: Device, is_retry: bool = False
+    ) -> None:
+        text, history = self._store.message(message_id)["text"], self._store.turns_before(message_id)
+        request = Request(chat_id, message_id, text, history, is_retry)
         reply = Reply(reply_id, agent_id, chat_id, self._store.find(chat_id)["title"], device.name)
         self._replies[chat_id] = reply
-        reply.task = asyncio.create_task(self._write(agent, reply, text))
+        reply.task = asyncio.create_task(self._write(agent, reply, request))
         reply.task.add_done_callback(lambda task: self._written(reply, task))
 
     def interrupt(self, agent_id: str | None = None) -> None:
@@ -180,9 +198,10 @@ class Chats:
             if agent_id in (None, reply.agent_id):
                 self._stop(reply, "interrupted", "The agent stopped before it was done.")
 
-    async def _write(self, agent: Agent, reply: Reply, text: str) -> None:
+    async def _write(self, agent: Agent, reply: Reply, request: Request) -> None:
         length = 0
-        async for piece in agent.reply(reply.chat_id, text):
+        async for event in agent.reply(request):
+            piece = event.text
             length += len(piece)
             if length > LONGEST_REPLY:
                 raise ValueError("The reply is too long.")
@@ -195,7 +214,9 @@ class Chats:
     def _written(self, reply: Reply, task: asyncio.Task) -> None:
         if task.cancelled():
             self._end(reply, "interrupted", "The reply was interrupted.")
-        elif error := task.exception():
+        elif isinstance(error := task.exception(), AgentProblem):
+            self._end(reply, "failed", str(error))
+        elif error:
             log.error("A reply failed", exc_info=error)
             self._end(reply, "failed", "Something went wrong while answering.")
         else:
