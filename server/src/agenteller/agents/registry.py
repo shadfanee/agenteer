@@ -12,9 +12,10 @@ from dataclasses import dataclass, field
 
 from agenteller.agents.agent import Agent, AgentProblem
 from agenteller.agents.pretend import PretendAgent
+from agenteller.agents.web_address import WebAddressAgent
 from agenteller.database import Database
 
-KINDS: dict[str, type[Agent]] = {"pretend": PretendAgent}
+KINDS: dict[str, type[Agent]] = {"pretend": PretendAgent, "address": WebAddressAgent}
 LARGEST_PHOTO = 300_000  # bytes
 PAUSES = (1, 2, 4, 8, 16, 30)  # seconds before each new try to reach an agent. The last one repeats.
 STEADY = 60  # seconds a connection has to last before the pauses start over
@@ -82,6 +83,21 @@ class Agents:
             running.agent.name = name
         if name != before:
             self._database.log(f"Agent renamed to {name}", agent_id, detail=f"It was called {before}. Its address stays the same.")
+
+    def settings(self, agent_id: str) -> dict:
+        """Can have secrets in it, so it's never shown as it is."""
+        return json.loads(self.find(agent_id)["settings"])
+
+    async def change_settings(self, agent_id: str, settings: dict) -> None:
+        """Connects again with the new ones, if the agent is on."""
+        if settings == self.settings(agent_id):
+            return
+        with self._database as db:
+            db.execute("UPDATE agents SET settings = ? WHERE id = ?", [json.dumps(settings), agent_id])
+        self._database.log("Connection changed", agent_id, detail="It connects again if it's running.")
+        if agent_id in self._running:
+            await self._stop(agent_id, "Its connection was changed.")
+            self.start(agent_id, "Its connection was changed.")
 
     def set_photo(self, agent_id: str, photo: bytes | None) -> None:
         with self._database as db:

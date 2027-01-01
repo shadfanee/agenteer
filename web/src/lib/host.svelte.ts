@@ -4,12 +4,22 @@ import { leave } from '#lib/session.js';
 
 /** The states an agent can report, as named in docs/protocol.md. */
 export type AgentState = 'ready' | 'waking' | 'asleep' | 'offline' | 'unknown';
-export type Connection = 'pretend';
+export type Connection = 'pretend' | 'address';
+
+/** How a model at a web address is reached. */
+export interface WebAddress {
+	url: string;
+	model: string;
+	/** Left out to keep the saved one. The server never sends it back. */
+	key?: string;
+}
 
 export interface Agent {
 	id: string;
 	name: string;
 	connection: Connection;
+	/** Only for an agent with a web address. */
+	settings: { url: string; model: string; hasKey: boolean } | null;
 	/** Whether it was started. It can still be offline then, if it can't be reached. */
 	isOn: boolean;
 	state: AgentState;
@@ -64,7 +74,7 @@ export interface LogPage {
 	perPage: number;
 }
 
-export const connectionTitles: Record<Connection, string> = { pretend: 'Pretend agent' };
+export const connectionTitles: Record<Connection, string> = { pretend: 'Pretend agent', address: 'Web address' };
 
 export const agents = $state<Agent[]>([]);
 export const devices = $state<Device[]>([]);
@@ -165,7 +175,9 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
 	return response;
 }
 
-export const addAgent = (name: string, connection: Connection) => send('POST', '/agents', { name, connection });
+export const addAgent = (name: string, connection: Connection, settings?: WebAddress) =>
+	send('POST', '/agents', { name, connection, settings });
+export const changeConnection = (id: string, settings: WebAddress) => send('PUT', `/agents/${id}/connection`, settings);
 export const renameAgent = (id: string, name: string) => send('PATCH', `/agents/${id}`, { name });
 export const removeAgent = (id: string) => send('DELETE', `/agents/${id}`);
 export const startAgent = (id: string) => send('POST', `/agents/${id}/start`);

@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import AgentForm from '../AgentForm.svelte';
 	import AddDevice from './AddDevice.svelte';
+	import ConnectionDialog from './ConnectionDialog.svelte';
 	import PasswordDialog from './PasswordDialog.svelte';
 	import Photo from './Photo.svelte';
 	import { attempt } from '#lib/attempt.js';
@@ -19,6 +20,7 @@
 	const isPasswordOn = $derived(agent?.hasPassword && server.allowsPasswords);
 
 	let isAddingDevice = $state(false);
+	let isChangingConnection = $state(false);
 	let isSettingPassword = $state(false);
 	let isRemoving = $state(false);
 
@@ -67,6 +69,17 @@
 				<dt class="text-muted-foreground">Type</dt>
 				<dd>{connectionTitles[agent.connection]}</dd>
 			</dl>
+			{#if agent.settings}
+				<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
+					<div class="min-w-0 flex-1 basis-60">
+						<h3 class="font-medium">Model</h3>
+						<p class="mt-0.5 break-all text-muted-foreground">
+							{agent.settings.model} at {agent.settings.url}, {agent.settings.hasKey ? 'with an API key' : 'without an API key'}
+						</p>
+					</div>
+					<Button variant="outline" onclick={() => (isChangingConnection = true)}>Change</Button>
+				</div>
+			{/if}
 			<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
 				<div class="min-w-0 flex-1 basis-60">
 					<h3 class="font-medium">QR code</h3>
@@ -110,6 +123,7 @@
 	</div>
 
 	<AddDevice {agent} bind:open={isAddingDevice} />
+	<ConnectionDialog {agent} bind:open={isChangingConnection} />
 	<PasswordDialog {agent} bind:open={isSettingPassword} />
 	<AlertDialog.Root bind:open={isRemoving}>
 		<AlertDialog.Content>

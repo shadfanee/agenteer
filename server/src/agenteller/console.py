@@ -5,10 +5,11 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StringConstraints, ValidationError
 
 from agenteller.access import devices, invites, password
 from agenteller.agents.registry import LARGEST_PHOTO, NameTaken
+from agenteller.agents.web_address import WebAddressSettings, origin
 from agenteller.database import LogKind
 from agenteller.signin import signed_in_only
 
@@ -19,9 +20,18 @@ RECENT_LOGS = 5
 LOGS_PER_PAGE = 25
 
 
+class NewConnection(BaseModel):
+    """A web address for an agent that has one. Without a key, the saved one is kept."""
+
+    url: str
+    model: str
+    key: str | None = None
+
+
 class NewAgent(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
-    connection: Literal["pretend"]
+    connection: Literal["pretend", "address"]
+    settings: NewConnection | None = None
 
 
 class AgentName(BaseModel):
@@ -108,8 +118,13 @@ def create_console(host: "Host") -> APIRouter:
 
     @api.post("/agents", status_code=201)
     async def add_agent(new: NewAgent) -> dict[str, str]:
+        settings = {}
+        if new.connection == "address":
+            if not new.settings:
+                raise HTTPException(422, "Enter the address and the model.")
+            settings = _checked(new.settings, new.settings.key or "")
         try:
-            return {"id": host.agents.add(new.name, new.connection)}
+            return {"id": host.agents.add(new.name, new.connection, settings)}
         except NameTaken:
             raise HTTPException(409, "Another agent already has this name.") from None
 
@@ -121,6 +136,17 @@ def create_console(host: "Host") -> APIRouter:
         except NameTaken:
             raise HTTPException(409, "Another agent already has this name.") from None
         host.send_profile(agent_id)
+
+    @api.put("/agents/{agent_id}/connection", status_code=204)
+    async def change_connection(agent_id: str, new: NewConnection) -> None:
+        if existing(agent_id)["connection"] != "address":
+            raise HTTPException(409, "This agent has no address to change.")
+        saved = host.agents.settings(agent_id)
+        settings = _checked(new, saved["key"] if new.key is None else new.key)
+        if new.key is None and saved["key"] and origin(settings["url"]) != origin(saved["url"]):
+            # Otherwise someone at the console could have the key sent to a server of their own.
+            raise HTTPException(422, "Enter the API key again, because the address is on another server.")
+        await host.agents.change_settings(agent_id, settings)
 
     @api.delete("/agents/{agent_id}", status_code=204)
     async def remove_agent(agent_id: str) -> None:
@@ -216,6 +242,24 @@ def _log(row) -> dict:
     }
 
 
+def _checked(new: NewConnection, key: str) -> dict:
+    try:
+        return WebAddressSettings(url=new.url, model=new.model, key=key).model_dump()
+    except ValidationError as error:
+        problem = error.errors()[0]
+        texts = {"model": "Enter the name of the model.", "key": "That isn't an API key."}
+        text = texts.get(problem["loc"][0]) or str(problem.get("ctx", {}).get("error", "That address is too long."))
+        raise HTTPException(422, text) from None
+
+
+def _settings(host: "Host", agent) -> dict | None:
+    """What the console may show of an agent's settings: everything but the key."""
+    if agent["connection"] != "address":
+        return None
+    settings = host.agents.settings(agent["id"])
+    return {"url": settings["url"], "model": settings["model"], "hasKey": bool(settings["key"])}
+
+
 def _agent(host: "Host", agent) -> dict:
     replies = host.chats.replies(agent["id"])
     newest = max(replies, key=lambda reply: reply.started, default=None)
@@ -223,6 +267,7 @@ def _agent(host: "Host", agent) -> dict:
         "id": agent["id"],
         "name": agent["name"],
         "connection": agent["connection"],
+        "settings": _settings(host, agent),
         "isOn": bool(agent["is_on"]),
         "state": host.agents.state(agent["id"]),
         "problem": host.agents.problem(agent["id"]),

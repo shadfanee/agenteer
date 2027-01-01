@@ -14,13 +14,13 @@ source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "httpx2" },
     { name = "uvicorn" },
     { name = "websockets" },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx2" },
     { name = "pytest" },
 ]
 
@@ -28,15 +28,13 @@ dev = [
 requires-dist = [
     { name = "cryptography" },
     { name = "fastapi" },
+    { name = "httpx2", specifier = ">=2.18.4" },
     { name = "uvicorn" },
     { name = "websockets" },
 ]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "httpx2" },
-    { name = "pytest" },
-]
+dev = [{ name = "pytest" }]
 
 [[package]]
 name = "annotated-doc"

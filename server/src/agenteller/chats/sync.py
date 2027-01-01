@@ -8,7 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from agenteller.agents.agent import Agent, AgentProblem, Request
+from agenteller.agents.agent import Agent, AgentLost, AgentProblem, Request
 from agenteller.agents.registry import Agents
 from agenteller.chats.store import ChatStore, to_message
 from agenteller.messages import Cancel, Delete, HistoryRequest, Pin, Refused, Rename, Retry, UserMessage
@@ -190,7 +190,7 @@ class Chats:
         reply = Reply(reply_id, agent_id, chat_id, self._store.find(chat_id)["title"], device.name)
         self._replies[chat_id] = reply
         reply.task = asyncio.create_task(self._write(agent, reply, request))
-        reply.task.add_done_callback(lambda task: self._written(reply, task))
+        reply.task.add_done_callback(lambda task: self._written(agent, reply, task))
 
     def interrupt(self, agent_id: str | None = None) -> None:
         """Ends an agent's replies, or everyone's, because the agent or the server is stopping."""
@@ -211,11 +211,13 @@ class Chats:
                 {"type": "token", "conversation_id": reply.chat_id, "message_id": reply.id, "text": piece},
             )
 
-    def _written(self, reply: Reply, task: asyncio.Task) -> None:
+    def _written(self, agent: Agent, reply: Reply, task: asyncio.Task) -> None:
         if task.cancelled():
             self._end(reply, "interrupted", "The reply was interrupted.")
         elif isinstance(error := task.exception(), AgentProblem):
             self._end(reply, "failed", str(error))
+            if isinstance(error, AgentLost):
+                agent.lost(str(error))
         elif error:
             log.error("A reply failed", exc_info=error)
             self._end(reply, "failed", "Something went wrong while answering.")

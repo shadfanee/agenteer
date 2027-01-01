@@ -11,6 +11,10 @@ class AgentProblem(Exception):
     """Something the agent couldn't do. The text is shown to the user, so it's a full sentence without any secrets."""
 
 
+class AgentLost(AgentProblem):
+    """Raised during a reply when the agent is gone. It's then started again, as with `Agent.lost`."""
+
+
 @dataclass(frozen=True)
 class Turn:
     """An earlier message in a chat."""

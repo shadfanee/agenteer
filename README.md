@@ -2,7 +2,12 @@
 
 Connects your agent to the Agenteller apps, and gives you a web console to manage it.
 
-This is an early version. The only agent is a pretend one, for trying the connection from the app.
+This is an early version. It has two kinds of agents:
+
+- **Web address:** a model behind any server that follows OpenAI's API, such as Ollama, llama-swap or a hosted one. It
+  only chats, without tools. An API key is saved unencrypted in Agenteller's private data folder, and the console never
+  shows it again. Use an `https` address for anything that isn't on your own computer or network.
+- **Pretend agent:** made-up answers, for trying the connection from the app.
 
 ## Run it with Docker
 
@@ -19,6 +24,7 @@ After changing the ports or updating the code, run `docker compose up -d --build
 `docker compose down` stops it and keeps your data. Adding `-v` deletes the data too.
 
 An agent running on this computer is reached at `host.docker.internal` instead of `localhost`.
+It also has to accept connections from Docker: one that only listens on `127.0.0.1` can't be reached from there.
 Agenteller can't start programs on this computer from inside Docker. For that, run it without Docker.
 
 ## Run it without Docker

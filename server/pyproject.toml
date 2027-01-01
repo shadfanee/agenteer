@@ -3,13 +3,13 @@ name = "agenteller"
 version = "0.1.0"
 description = "Connects your agent to the Agenteller apps and serves its web console"
 requires-python = ">=3.12"
-dependencies = ["cryptography", "fastapi", "uvicorn", "websockets"]
+dependencies = ["cryptography", "fastapi", "httpx2>=2.18.4", "uvicorn", "websockets"]
 
 [project.scripts]
 agenteller = "agenteller.commands:main"
 
 [dependency-groups]
-dev = ["httpx2", "pytest"]
+dev = ["pytest"]
 
 [build-system]
 requires = ["uv_build>=0.9"]
