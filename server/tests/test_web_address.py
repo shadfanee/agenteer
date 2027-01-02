@@ -28,6 +28,8 @@ class Model(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.seen.append((self.path, self.headers.get("Authorization")))
         self.server.asked.append(body)
+        if not body:
+            return self.answer(self.server.probe_status, "{}")
         self.answer(self.server.status, self.server.body)
 
     def answer(self, status, body):
@@ -45,6 +47,7 @@ class Model(BaseHTTPRequestHandler):
 def model(monkeypatch):
     monkeypatch.setattr(registry, "PAUSES", (0.01,))
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    server.probe_status = 404
     server.check_status, server.status, server.seen, server.asked = 200, 200, [], []
     server.body = ": ping\n\n" + piece("Hel") + piece("lo ✓\u2028!") + piece(None, finish_reason="stop") + "data: [DONE]\n\n"
     server.url = f"http://127.0.0.1:{server.server_port}/v1"
@@ -89,6 +92,8 @@ def test_the_model_answers_with_the_whole_chat(client, phone, model):
     [
         (404, '{"error": {"message": "No model small"}}', "answered with error 404: No model small"),
         (400, json.dumps({"error": f"bad {KEY}"}), "answered with error 400: bad …"),
+        (400, '[{"error": {"message": "No such model"}}]', "answered with error 400: No such model"),
+        (400, '{"detail": "Too long"}', "answered with error 400: Too long"),
         (500, "<html>secret page</html>", "answered with error 500."),
         (401, "", "refused the API key."),
         (302, "", "points to another address."),
@@ -113,7 +118,26 @@ def test_says_why_it_cannot_connect(client, model, status, key, problem):
     model.check_status = status
     add(client, model.url, key=key)
     wait_for(lambda: problem in shown(client)["problem"])
-    assert all(path == "/v1/models" for path, _ in model.seen)  # redirects aren't followed
+    assert not any("elsewhere" in path for path, _ in model.seen)  # redirects aren't followed
+
+
+@pytest.mark.parametrize("status", [403, 404, 405])
+def test_a_server_that_only_chats(client, model, status):
+    model.check_status, model.probe_status = status, 400
+    add(client, model.url)
+    wait_for(lambda: shown(client)["state"] == "ready")
+
+
+def test_a_key_that_may_not_even_chat(client, model):
+    model.check_status = model.probe_status = 403
+    add(client, model.url)
+    wait_for(lambda: "refused the API key" in shown(client)["problem"])
+
+
+def test_explains_localhost_in_docker(client, monkeypatch):
+    monkeypatch.setattr("agenteller.agents.web_address.IN_DOCKER", True)
+    add(client, "http://localhost:1")
+    wait_for(lambda: "called host.docker.internal" in shown(client)["problem"])
 
 
 def test_a_server_that_goes_away(client, phone, model):

@@ -5,6 +5,7 @@ It only chats: the model has no tools, and doesn't remember anything, so it's se
 
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit, urlunsplit
 
@@ -17,6 +18,7 @@ CHECK_TIME = 10  # seconds
 REPLY_TIME = httpx2.Timeout(10, read=600)  # loading a large model can take minutes before the first word
 LONGEST_LINE = 1_000_000  # characters
 LONGEST_ERROR = 300  # characters
+IN_DOCKER = Path("/.dockerenv").exists()
 
 
 def clean_url(text: str) -> str:
@@ -62,6 +64,11 @@ class WebAddressAgent(Agent):
         )
         try:
             response = await self._client.get("models")
+            if response.status_code in (403, 404, 405):
+                # Some servers have no list of models, and some keys may only chat. Without a model this asks for nothing.
+                response = await self._client.post("chat/completions", json={})
+                if response.status_code in (400, 422):
+                    return
         except httpx2.HTTPError as error:
             raise AgentProblem(self._why(error)) from error
         if response.status_code == 404:
@@ -130,6 +137,8 @@ class WebAddressAgent(Agent):
             return f"{self._server} didn't answer in time."
         if "CERTIFICATE" in str(error).upper():
             return f"{self._server} has a certificate that isn't trusted."
+        if IN_DOCKER and urlsplit(self.settings["url"]).hostname in ("localhost", "127.0.0.1", "::1"):
+            return f"Nothing answers at {self._server}. Agenteller runs in Docker, where this computer is called host.docker.internal."
         return f"Nothing answers at {self._server}."
 
     def _refusal(self, status: int | None, body: str) -> str:
@@ -186,8 +195,10 @@ def _error_text(body: str) -> str:
         error = json.loads(body)
     except ValueError:
         return ""
+    if isinstance(error, list) and error:  # Google's are in a list
+        error = error[0]
     if isinstance(error, dict):
-        error = error.get("error") or error.get("message")
+        error = error.get("error") or error.get("message") or error.get("detail")
     if isinstance(error, dict):
         error = error.get("message")
     text = " ".join(error.split()) if isinstance(error, str) else ""
