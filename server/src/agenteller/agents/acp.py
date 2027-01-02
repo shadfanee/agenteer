@@ -155,6 +155,8 @@ class AcpAgent(Agent):
         session = answer.get("sessionId")
         if not isinstance(session, str) or not session:
             raise AgentProblem(f"{self.name} couldn't start a chat.")
+        if self._pipe.asking_mode:
+            await self._answer(self._make_it_ask(session))
         self.sessions.set(request.chat_id, session)
         self._used(session)
         return session, True
@@ -166,12 +168,18 @@ class AcpAgent(Agent):
         try:
             # What `load` sends again is ignored, because no reply is waiting for it.
             await self._rpc.request(method, {"sessionId": session, **self._place()}, OPEN_TIME)
+            if self._pipe.asking_mode:
+                await self._make_it_ask(session)
         except (RpcError, TimeoutError) as error:
             log.info("An agent couldn't open a chat again: %s", error)
             return False
         except PipeClosed as error:
             raise AgentProblem(f"The connection to {self.name} broke.") from error
         return True
+
+    async def _make_it_ask(self, session: str) -> dict:
+        """Some agents start in a mode where they allow everything themselves. If it can't be changed, there is no chat."""
+        return await self._rpc.request("session/set_mode", {"sessionId": session, "modeId": self._pipe.asking_mode}, START_TIME)
 
     def _place(self) -> dict:
         return {"cwd": self._pipe.folder, "mcpServers": []}

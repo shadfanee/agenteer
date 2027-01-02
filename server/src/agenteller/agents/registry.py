@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 
 from agenteller.agents.agent import Agent, AgentProblem
 from agenteller.agents.pretend import PretendAgent
+from agenteller.agents.program import ProgramAgent
 from agenteller.agents.web_address import WebAddressAgent
+from agenteller.computers import Computers
 from agenteller.database import Database
 
 KINDS: dict[str, type[Agent]] = {"pretend": PretendAgent, "address": WebAddressAgent}
@@ -57,6 +59,7 @@ class Agents:
         """`on_state` is called with an agent's ID and its new state."""
         self._database = database
         self._on_state = on_state
+        self.computers = Computers(database, self._computer_connected)
         self._running: dict[str, Running] = {}
         self._reasons: dict[str, str] = {}
         """Why an agent is starting or stopping, for the logs."""
@@ -169,11 +172,17 @@ class Agents:
         self._remember_on(agent_id, True)
         self._reasons[agent_id] = reason
         settings = json.loads(row["settings"])
-        agent = KINDS[row["connection"]](
-            row["name"], settings, lambda state: self._state_changed(agent_id, state), SavedSessions(self._database)
-        )
+        details = row["name"], settings, lambda state: self._state_changed(agent_id, state), SavedSessions(self._database)
+        kind = row["connection"]
+        agent = ProgramAgent(self.computers, *details) if kind == "program" else KINDS[kind](*details)
         running = self._running[agent_id] = Running(agent)
         running.task = asyncio.create_task(self._keep_connected(agent_id, running))
+
+    def _computer_connected(self, computer_id: str) -> None:
+        """Its agents don't have to wait for their next try."""
+        for running in self._running.values():
+            if running.problem and running.agent.settings.get("computer") == computer_id:
+                running.try_now.set()
 
     async def _keep_connected(self, agent_id: str, running: Running) -> None:
         """Starts the agent, and starts it again whenever it fails or its connection breaks."""

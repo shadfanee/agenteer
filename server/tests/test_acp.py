@@ -336,3 +336,24 @@ def test_chats_from_before_they_had_sessions(tmp_path):
     old.connection.execute("ALTER TABLE chats DROP COLUMN session")
     old.connection.commit()
     assert Database(tmp_path / "old.db").one("SELECT session FROM chats")["session"] is None
+
+
+def test_it_is_switched_to_the_mode_that_asks(client, fake, agent, phone, monkeypatch):
+    fake.can(load=True)
+    monkeypatch.setattr(FakePipe, "asking_mode", "careful")
+    client.post(f"/api/agents/{agent}/stop"), client.post(f"/api/agents/{agent}/start")
+    wait_for(lambda: shown(client)["state"] == "ready")
+    chat, *_ = phone.ask()
+    assert fake.methods()[-3:] == ["session/new", "session/set_mode", "session/prompt"]
+    assert ("session/set_mode", {"sessionId": "s1", "modeId": "careful"}) in fake.seen
+    client.post(f"/api/agents/{agent}/stop"), client.post(f"/api/agents/{agent}/start")
+    wait_for(lambda: shown(client)["state"] == "ready")
+    phone.ask(chat=chat)
+    assert fake.methods()[-3:] == ["session/load", "session/set_mode", "session/prompt"]
+
+
+def test_there_is_no_chat_if_it_cannot_be_made_to_ask(fake, phone, monkeypatch):
+    monkeypatch.setattr(FakePipe, "asking_mode", "careful")
+    fake.errors["session/set_mode"] = {"code": -32602, "message": "No such mode"}
+    phone.ask()
+    assert fake.prompts() == []

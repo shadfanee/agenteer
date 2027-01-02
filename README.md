@@ -2,8 +2,9 @@
 
 Connects your agent to the Agenteller apps, and gives you a web console to manage it.
 
-This is an early version. It has two kinds of agents:
+This is an early version. It has three kinds of agents:
 
+- **On a computer:** an agent you have installed, such as Claude Code. See [Connect an agent on a computer](#connect-an-agent-on-a-computer).
 - **Web address:** a model behind any server that follows OpenAI's API, such as Ollama, llama-swap or a hosted one. It
   only chats, without tools. An API key is saved unencrypted in Agenteller's private data folder, and the console never
   shows it again. Use an `https` address for anything that isn't on your own computer or network.
@@ -25,7 +26,7 @@ After changing the ports or updating the code, run `docker compose up -d --build
 
 An agent running on this computer is reached at `host.docker.internal` instead of `localhost`.
 It also has to accept connections from Docker: one that only listens on `127.0.0.1` can't be reached from there.
-Agenteller can't start programs on this computer from inside Docker. For that, run it without Docker.
+Agenteller can't start programs on this computer from inside Docker. [The connector](#connect-an-agent-on-a-computer) does that.
 
 ### Use Ollama with Docker
 
@@ -56,6 +57,41 @@ Docker's own network instead. Other computers can't reach that one, which matter
 
 The `ollama` command then needs the address too, such as `OLLAMA_HOST=172.17.0.1:11434 ollama list`. If the console says that
 Ollama didn't answer in time, a firewall on the computer is probably blocking port 11434 for containers.
+
+## Connect an agent on a computer
+
+The connector is a small program that runs next to your agents. It calls Agenteller and opens an agent when you chat with it,
+so that computer needs no open port. It can be the computer Agenteller runs on or another one. For now it's for Linux and Mac.
+
+You need [uv](https://docs.astral.sh/uv/).
+
+1. On the computer your agent is on, install the connector from this repository's folder:
+
+   ```sh
+   uv tool install ./connector
+   ```
+
+2. In the console, select **Add agent**, then **On a computer**. Copy the two commands it shows and run them there.
+3. Choose the agent. If it needs something else first, such as an adapter, the console shows the command for it.
+
+What to know:
+
+- **It opens a new one.** It has your agent's settings, memory and sign-in, but it's not the one open in your terminal.
+- **It can do what you can do on that computer.** The folder is where it starts, not a limit.
+- **Nothing is approved for you.** The app can't show approvals yet, so Agenteller refuses them. What your agent's
+  own settings already allow still runs. Claude Code and Gemini CLI are always switched to the mode that asks. Check this
+  yourself for other agents.
+- **The connector has to keep running.** It doesn't start with the computer yet.
+- From another computer, set Agenteller's address in **Settings** first, so that the connector can find it.
+
+Agenteller can only open agents from the connector's own list, which `agenteller-connector agents` shows. To add one that
+speaks the [Agent Client Protocol](https://agentclientprotocol.com), write it in `~/.config/agenteller-connector/agents.json`:
+
+```json
+{"atlas": {"name": "Atlas", "command": ["atlas", "--acp"]}}
+```
+
+How the connector and the server talk is described in [docs/connector.md](docs/connector.md).
 
 ## Run it without Docker
 

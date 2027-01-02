@@ -1,0 +1,16 @@
+[project]
+name = "agenteller-connector"
+version = "0.1.0"
+description = "Opens the agents on this computer for Agenteller"
+requires-python = ">=3.12"
+dependencies = ["cryptography", "websockets>=15"]
+
+[project.scripts]
+agenteller-connector = "agenteller_connector.commands:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["uv_build>=0.9"]
+build-backend = "uv_build"

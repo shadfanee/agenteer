@@ -2,12 +2,12 @@
 	import AgentForm from './AgentForm.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import { addAgent, type Connection, type WebAddress } from '#lib/host.svelte.js';
+	import { addAgent, type Connection, type Details } from '#lib/host.svelte.js';
 
 	let { open = $bindable() }: { open: boolean } = $props();
 
-	async function add(name: string, connection: Connection, settings?: WebAddress) {
-		await addAgent(name, connection, settings);
+	async function add(name: string, connection: Connection, details?: Details) {
+		await addAgent(name, connection, details);
 		open = false;
 	}
 </script>

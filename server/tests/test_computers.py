@@ -1,0 +1,329 @@
+"""The real connector and the real server, over a real connection, with a small agent at the end."""
+
+import asyncio
+import json
+import os
+import socket
+import sys
+import time
+from contextlib import asynccontextmanager
+
+import pytest
+import uvicorn
+from agenteller_connector import connection, known, storage
+from agenteller_connector.commands import read_code
+from agenteller_connector.connection import NotLinked, Session, WrongServer, open_socket, stay_connected
+from agenteller_connector.program import CantOpen, choose_folder
+from device import Key
+
+from agenteller.access import computers
+from agenteller.agents import registry
+from agenteller.agents.agent import AgentProblem, Request
+from agenteller.commands import DeviceServer
+from agenteller.server import create_device_app
+
+AGENT = '''
+import json, os, subprocess, sys
+def say(**message): print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+print("Welcome! This line isn't a message.", flush=True)
+for line in sys.stdin:
+    message = json.loads(line)
+    method, params = message.get("method"), message.get("params", {})
+    if method == "initialize": say(id=message["id"], result={"protocolVersion": 1})
+    if method == "session/new": say(id=message["id"], result={"sessionId": "s"})
+    if method != "session/prompt": continue
+    text = params["prompt"][0]["text"]
+    if text == "die": sys.exit("oh no")
+    if text == "where": text = os.getcwd()
+    if text == "child": text = str(subprocess.Popen(["sleep", "60"]).pid)
+    if text.startswith("long"): text = str(len(text)) + "é" * 1_500_000
+    say(method="session/update", params={"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}})
+    say(id=message["id"], result={"stopReason": "end_turn"})
+'''
+
+
+@pytest.fixture(autouse=True)
+def this_computer(tmp_path, monkeypatch):
+    """A home folder with one agent in it, and none of the real ones."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(known, "AGENTS", ())
+    monkeypatch.setattr(registry, "PAUSES", (0.05,))
+    monkeypatch.setattr(connection, "PAUSES", (0.05,))
+    monkeypatch.setattr(connection, "LOOK_AGAIN", 0.05)
+    (tmp_path / "agent.py").write_text(AGENT)
+    offer(echo={"name": "Echo", "command": [sys.executable, str(tmp_path / "agent.py")]})
+
+
+def offer(**agents):
+    known.own_file().parent.mkdir(parents=True, exist_ok=True)
+    known.own_file().write_text(json.dumps(agents))
+
+
+@asynccontextmanager
+async def served(host):
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.setblocking(False)
+    host.device_port = listener.getsockname()[1]
+    options = {"ssl_certfile": host.certificate.file, "log_level": "error", "ws_max_size": 1_000_000}
+    server = DeviceServer(uvicorn.Config(create_device_app(host), **options), host.gate, listener)
+    serving = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.01)
+    try:
+        yield
+    finally:
+        await host.agents.stop_all()
+        server.should_exit = True
+        await serving
+
+
+async def until(check):
+    async with asyncio.timeout(5):
+        while not (result := check()):
+            await asyncio.sleep(0.01)
+    return result
+
+
+def new_code(host):
+    return computers.create_code(host.database, host.connector_addresses, host.certificate.fingerprint)
+
+
+async def linked(host) -> storage.Link:
+    link, secret = read_code(new_code(host))
+    await Session(link).run(link.addresses[0], secret, lambda address: None, stays=False)
+    storage.save(link)
+    return link
+
+
+@asynccontextmanager
+async def connected(host):
+    """A linked computer that is connected. Gives its ID."""
+    link = await linked(host)
+    running = asyncio.create_task(stay_connected(link, lambda address: None))
+    computer = host.database.one("SELECT id FROM computers")["id"]
+    await until(lambda: host.computers.link(computer))
+    try:
+        yield computer
+    finally:
+        await end(running)
+
+
+async def end(running):
+    running.cancel()
+    await asyncio.gather(running, return_exceptions=True)
+
+
+def add_agent(host, computer, folder=""):
+    return host.agents.add("Echo", "program", {"computer": computer, "program": "echo", "folder": folder})
+
+
+async def say(host, agent, text):
+    events = [event async for event in host.agents.running(agent).reply(Request(chat_id="c", message_id="m", text=text))]
+    return "".join(event.text for event in events)
+
+
+def test_a_message_goes_to_the_agent_and_back(host, tmp_path):
+    async def work():
+        async with served(host), connected(host) as computer:
+            agent = add_agent(host, computer)
+            await until(lambda: host.agents.state(agent) == "ready")
+            assert await say(host, agent, "Hello") == "Hello"
+            assert await say(host, agent, "where") == str(tmp_path / "home/Agenteller/echo")
+            long = await say(host, agent, "long" + "ü" * 700_000)  # larger than one WebSocket message both ways
+            assert long.startswith("700004é") and len(long) == 6 + 1_500_000
+
+    asyncio.run(work())
+
+
+def test_an_agent_that_ends_is_opened_again(host):
+    async def work():
+        async with served(host), connected(host) as computer:
+            agent = add_agent(host, computer)
+            await until(lambda: host.agents.state(agent) == "ready")
+            with pytest.raises(AgentProblem):
+                await say(host, agent, "die")
+            await until(lambda: host.agents.state(agent) == "offline")
+            await until(lambda: host.agents.state(agent) == "ready")
+
+    asyncio.run(work())
+
+
+def test_stopping_an_agent_ends_everything_it_started(host):
+    async def work():
+        async with served(host), connected(host) as computer:
+            agent = add_agent(host, computer)
+            await until(lambda: host.agents.state(agent) == "ready")
+            child = int(await say(host, agent, "child"))
+            os.kill(child, 0)
+            await host.agents.stop(agent)
+            await until(lambda: is_gone(child))
+
+    asyncio.run(work())
+
+
+def is_gone(process):
+    try:
+        with open(f"/proc/{process}/stat") as stat:
+            return stat.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except FileNotFoundError:
+        return True
+
+
+def test_agents_come_back_with_their_computer(host):
+    async def work():
+        async with served(host):
+            async with connected(host) as computer:
+                agent = add_agent(host, computer)
+                await until(lambda: host.agents.state(agent) == "ready")
+            await until(lambda: "isn't connected" in host.agents.problem(agent))
+            running = asyncio.create_task(stay_connected(storage.load(), lambda address: None))
+            await until(lambda: host.agents.state(agent) == "ready")
+            await end(running)
+
+    asyncio.run(work())
+
+
+def test_a_bad_folder_is_explained(host, tmp_path):
+    async def work():
+        async with served(host), connected(host) as computer:
+            agent = add_agent(host, computer, "/not/there")
+            await until(lambda: host.agents.problem(agent) == "There is no folder /not/there on this computer.")
+
+    asyncio.run(work())
+    agent = known.find_all()[0]
+    with pytest.raises(CantOpen):
+        choose_folder(agent, "project")
+    assert choose_folder(agent, str(tmp_path)) == tmp_path
+
+
+def test_the_server_can_only_choose_agents_from_the_list(host):
+    async def work():
+        async with served(host), connected(host) as computer:
+            for program in ("sh", "/bin/sh", "echo; id"):
+                with pytest.raises(AgentProblem, match="doesn't have that agent"):
+                    await host.computers.open(computer, program, "")
+
+    asyncio.run(work())
+
+
+def test_new_agents_are_noticed(host):
+    async def work():
+        async with served(host), connected(host) as computer:
+            offer(atlas={"name": "Atlas", "command": ["not-installed"]}, sh={"name": "Shell", "command": ["sh"]})
+            await until(lambda: [program.id for program in host.computers.link(computer).programs] == ["sh"])
+
+    asyncio.run(work())
+
+
+def test_a_code_works_once(host):
+    async def work():
+        async with served(host):
+            code = new_code(host)
+            for is_first in (True, False):
+                link, secret = read_code(code)
+                session = Session(link).run(link.addresses[0], secret, lambda address: None, stays=False)
+                if is_first:
+                    await session
+                else:
+                    with pytest.raises(NotLinked):
+                        await session
+
+    asyncio.run(work())
+    assert host.database.one("SELECT COUNT(*) AS n FROM computers")["n"] == 1
+
+
+def test_an_expired_code_is_refused(host, monkeypatch):
+    async def work():
+        async with served(host):
+            link, secret = read_code(new_code(host))
+            monkeypatch.setattr(time, "time", lambda now=time.time(): now + computers.LIFETIME + 1)
+            with pytest.raises(NotLinked):
+                await Session(link).run(link.addresses[0], secret, lambda address: None, stays=False)
+
+    asyncio.run(work())
+
+
+def test_another_server_is_sent_nothing(host):
+    async def work():
+        async with served(host):
+            with pytest.raises(WrongServer):
+                await open_socket(f"localhost:{host.device_port}", b"x" * 32)
+
+    asyncio.run(work())
+
+
+def test_a_removed_computer_is_disconnected_and_stays_out(host):
+    async def work():
+        async with served(host):
+            link = await linked(host)
+            running = asyncio.create_task(stay_connected(link, lambda address: None))
+            computer = host.database.one("SELECT id FROM computers")["id"]
+            await until(lambda: host.computers.link(computer))
+            await host.computers.remove(computer)
+            async with asyncio.timeout(5):
+                with pytest.raises(NotLinked):
+                    await running
+
+    asyncio.run(work())
+
+
+def test_the_connector_learns_new_addresses(host):
+    async def work():
+        async with served(host), connected(host):
+            await host.set_address("new.example.net:8443")
+            await until(lambda: "new.example.net:8443" in storage.load().addresses)
+
+    asyncio.run(work())
+
+
+def test_a_wrong_address_is_skipped(host):
+    async def work():
+        async with served(host):
+            link = await linked(host)
+            link.addresses = ["127.0.0.1:1", f"localhost:{host.device_port}"]
+            found = asyncio.Queue()
+            running = asyncio.create_task(stay_connected(link, found.put_nowait))
+            async with asyncio.timeout(5):
+                assert await found.get() == f"localhost:{host.device_port}"
+            await end(running)
+
+    asyncio.run(work())
+
+
+def test_a_devices_key_is_no_computers_key(client, host):
+    """And the other way around, because they sign different words."""
+    with client.websocket_connect("ws://localhost:9000/_connector") as socket:
+        nonce = socket.receive_json()["nonce"]
+        secret = json.loads(connection.from_base64url(new_code(host)))["secret"]
+        socket.send_json(Key().login(nonce, host.certificate.fingerprint, invite=secret))
+        assert socket.receive_json() == {"type": "error", "code": "login_failed"}
+    assert "signature was wrong" in client.get("/api/state").json()["logs"][0]["detail"]
+
+
+def test_the_console_only_adds_agents_that_are_offered(client, host):
+    assert client.post("/api/computers/codes").json()["lifetime"] == 600
+    new = {"name": "Echo", "connection": "program", "program": {"computer": "made-up", "program": "echo"}}
+    assert client.post("/api/agents", json=new).status_code == 422
+    assert client.post("/api/agents", json={"name": "Echo", "connection": "program"}).status_code == 422
+    assert client.delete("/api/computers/made-up").status_code == 404
+    assert client.get("/api/state").json()["computers"] == []
+
+
+def test_programs_next_to_node_are_found(tmp_path, monkeypatch):
+    """Node can be linked into a folder of its own, while npm puts programs next to the real one."""
+    (tmp_path / "node/bin").mkdir(parents=True), (tmp_path / "bin").mkdir()
+    for program in ("node", "atlas"):
+        (tmp_path / "node/bin" / program).touch(0o755)
+    (tmp_path / "bin/node").symlink_to(tmp_path / "node/bin/node")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    offer(atlas={"name": "Atlas", "command": ["atlas"]})
+    assert known.find_all()[0].command == (str(tmp_path / "node/bin/atlas"),)
+
+
+def test_the_key_is_private(host):
+    link, _ = read_code(new_code(host))
+    storage.save(link)
+    assert storage.file().stat().st_mode & 0o777 == 0o600
+    assert storage.folder().stat().st_mode & 0o777 == 0o700
+    assert storage.load() == link
+    assert storage.forget() and storage.load() is None

@@ -68,6 +68,12 @@
 				<dd class="break-all">{agent.address}</dd>
 				<dt class="text-muted-foreground">Type</dt>
 				<dd>{connectionTitles[agent.connection]}</dd>
+				{#if agent.program}
+					<dt class="text-muted-foreground">Computer</dt>
+					<dd class="break-all">{agent.program.computer || 'Removed'}</dd>
+					<dt class="text-muted-foreground">Folder</dt>
+					<dd class="break-all">{agent.program.folder || `~/Agenteller/${agent.program.program}`}</dd>
+				{/if}
 			</dl>
 			{#if agent.settings}
 				<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">

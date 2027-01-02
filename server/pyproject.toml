@@ -16,4 +16,4 @@ requires = ["uv_build>=0.9"]
 build-backend = "uv_build"
 
 [tool.pytest.ini_options]
-pythonpath = ["tests"]
+pythonpath = ["tests", "../connector/src"]  # both ends are tested together

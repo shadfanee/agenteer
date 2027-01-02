@@ -28,6 +28,8 @@ class Pipe(ABC):
 
     folder: str = "/"
     """Where the program works, as an absolute path on its own computer."""
+    asking_mode: str = ""
+    """The program's mode in which it asks before it does something, if it also has others."""
 
     @abstractmethod
     async def send(self, message: dict) -> None: ...
