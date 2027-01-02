@@ -41,9 +41,12 @@
     $archive = Join-Path $temporary 'uv.zip'
     curl.exe -fsSL -o $archive "$uvAddress/uv-$kind.zip"
     Test-Worked "The installer couldn't be downloaded from GitHub."
-    if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $sum) { throw "The installer wasn't the expected file, so nothing was installed." }
-    Expand-Archive $archive (Join-Path $temporary 'uv')
-    $uv = Join-Path $temporary 'uv\uv.exe'
+    # Without PowerShell's own commands for this, because those can't always be found.
+    $hash = [Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($archive))
+    if ([BitConverter]::ToString($hash).Replace('-', '') -ne $sum) { throw "The installer wasn't the expected file, so nothing was installed." }
+    & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $temporary
+    Test-Worked "The installer couldn't be unpacked."
+    $uv = Join-Path $temporary 'uv.exe'
 
     # Its own Python and packages, apart from the ones on this computer. The packages are checked against their checksums.
     $env:UV_NO_CONFIG = '1'

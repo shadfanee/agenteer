@@ -6,6 +6,7 @@ import io
 import json
 import os
 import socket
+import subprocess
 import sys
 import tarfile
 import time
@@ -40,7 +41,7 @@ for line in sys.stdin:
     if text == "slow": time.sleep(0.5)
     if text == "die": sys.exit("oh no")
     if text == "where": text = os.getcwd()
-    if text == "child": text = str(subprocess.Popen(["sleep", "60"]).pid)
+    if text == "child": text = str(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]).pid)
     if text.startswith("long"): text = str(len(text)) + "é" * 1_500_000
     say(method="session/update", params={"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}})
     say(id=message["id"], result={"stopReason": "end_turn"})
@@ -58,8 +59,11 @@ def this_computer(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "PAUSES", (0.05,))
     monkeypatch.setattr(connection, "PAUSES", (0.05,))
     monkeypatch.setattr(connection, "LOOK_AGAIN", 0.05)
-    (tmp_path / "agent.py").write_text(AGENT)
+    (tmp_path / "agent.py").write_text(AGENT, encoding="utf-8")
     offer(echo={"name": "Echo", "command": [sys.executable, str(tmp_path / "agent.py")]})
+
+
+on_windows = sys.platform == "win32"
 
 
 def offer(**agents):
@@ -163,7 +167,7 @@ def test_stopping_an_agent_ends_everything_it_started(host):
             agent = add_agent(host, computer)
             await until(lambda: host.agents.state(agent) == "ready")
             child = int(await say(host, agent, "child"))
-            os.kill(child, 0)
+            assert not is_gone(child)
             await host.agents.stop(agent)
             await until(lambda: is_gone(child))
 
@@ -171,11 +175,11 @@ def test_stopping_an_agent_ends_everything_it_started(host):
 
 
 def is_gone(process):
-    try:
-        with open(f"/proc/{process}/stat") as stat:
-            return stat.read().rsplit(")", 1)[1].split()[0] == "Z"
-    except FileNotFoundError:
-        return True
+    if on_windows:
+        command = ["tasklist", "/NH", "/FI", f"PID eq {process}"]
+        return str(process) not in subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(process)], capture_output=True, text=True, check=False).stdout
+    return not state.strip() or state.startswith("Z")
 
 
 def test_agents_come_back_with_their_computer(host):
@@ -287,7 +291,7 @@ def test_no_empty_list_is_left_behind():
 def test_a_missing_adapter_is_downloaded_and_checked(host, tmp_path, monkeypatch):
     content = f"#!{sys.executable}\n{AGENT}".encode()
     with tarfile.open(tmp_path / "adapter.tar.gz", "w:gz") as archive:
-        for name, data in {"thing-acp": content, "other": b"not wanted"}.items():
+        for name, data in {"thing-acp.exe" if on_windows else "thing-acp": content, "other": b"not wanted"}.items():
             entry = tarfile.TarInfo(name)
             entry.size = len(data)
             archive.addfile(entry, io.BytesIO(data))
@@ -314,7 +318,7 @@ def test_a_missing_adapter_is_downloaded_and_checked(host, tmp_path, monkeypatch
             await link.set_up("thing")
             await until(lambda: not link.programs[0].problem)
             assert file.exists() and [other.name for other in file.parent.iterdir()] == [file.name]
-            if sys.platform != "win32":  # where a script can't be opened like a program
+            if not on_windows:  # where a script can't be opened like a program
                 settings = {"computer": computer, "program": "thing", "folder": os.environ["HOME"]}
                 agent = host.agents.add("Thing", "program", settings)
                 await until(lambda: host.agents.state(agent) == "ready")
@@ -433,6 +437,7 @@ def test_the_console_only_adds_agents_that_are_offered(client, host):
     assert client.get("/api/state").json()["computers"] == []
 
 
+@pytest.mark.skipif(on_windows, reason="npm puts programs elsewhere there")
 def test_programs_next_to_node_are_found(tmp_path, monkeypatch):
     """Node can be linked into a folder of its own, while npm puts programs next to the real one."""
     (tmp_path / "node/bin").mkdir(parents=True), (tmp_path / "bin").mkdir()
@@ -444,6 +449,7 @@ def test_programs_next_to_node_are_found(tmp_path, monkeypatch):
     assert known.find_all()[0].command == (str(tmp_path / "node/bin/atlas"),)
 
 
+@pytest.mark.skipif(on_windows, reason="the user's folder is private as a whole there")
 def test_the_key_is_private(host):
     link, _ = read_code(new_code(host))
     storage.save(link)

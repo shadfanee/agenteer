@@ -125,7 +125,7 @@ def remove_own(name: str) -> bool:
 
 
 def _read_file() -> dict:
-    return json.loads(own_file().read_text()) if own_file().exists() else {}
+    return json.loads(own_file().read_text(encoding="utf-8")) if own_file().exists() else {}
 
 
 def _save_own(listed: dict) -> None:
@@ -133,14 +133,14 @@ def _save_own(listed: dict) -> None:
         return own_file().unlink(missing_ok=True)
     own_file().parent.mkdir(parents=True, exist_ok=True)
     unfinished = own_file().with_suffix(".new")
-    unfinished.write_text(json.dumps(listed, indent=2, ensure_ascii=False) + "\n")
+    unfinished.write_text(json.dumps(listed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     unfinished.replace(own_file())
 
 
 def _own() -> list[Known]:
     """The user's own agents, which `agenteller-connector add` saves, such as {"atlas": {"name": "Atlas", "command": ["atlas", "--acp"]}}."""
     try:
-        listed = json.loads(own_file().read_text())
+        listed = json.loads(own_file().read_text(encoding="utf-8"))
         return [_read(agent_id, agent) for agent_id, agent in listed.items()]
     except FileNotFoundError:
         return []

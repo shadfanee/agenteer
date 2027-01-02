@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# Only the newest version of a branch matters.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   server:
     runs-on: ubuntu-latest
