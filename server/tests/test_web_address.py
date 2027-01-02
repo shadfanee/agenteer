@@ -22,7 +22,7 @@ def piece(text, **more):
 class Model(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.seen.append((self.path, self.headers.get("Authorization")))
-        self.answer(self.server.check_status, '{"data": []}')
+        self.answer(self.server.check_status, self.server.models)
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -48,6 +48,7 @@ def model(monkeypatch):
     monkeypatch.setattr(registry, "PAUSES", (0.01,))
     server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
     server.probe_status = 404
+    server.models = '{"data": [{"id": "small"}, {"id": "Large"}, {"id": "small"}]}'
     server.check_status, server.status, server.seen, server.asked = 200, 200, [], []
     server.body = ": ping\n\n" + piece("Hel") + piece("lo ✓\u2028!") + piece(None, finish_reason="stop") + "data: [DONE]\n\n"
     server.url = f"http://127.0.0.1:{server.server_port}/v1"
@@ -164,6 +165,47 @@ def test_changing_the_connection(client, agent, model):
     assert refused.status_code == 422 and "API key again" in refused.json()["detail"]
     assert change(key="").status_code == 204
     assert shown(client)["settings"]["hasKey"] is False
+
+
+def find(client, url, **more):
+    return client.post("/api/models", json={"url": url, **more})
+
+
+def test_lists_the_models(client, model):
+    assert find(client, model.url.removesuffix("/v1"), key=KEY).json() == ["Large", "small"]
+    assert model.seen == [("/v1/models", f"Bearer {KEY}")]
+
+
+def test_lists_models_with_the_saved_key_only_at_its_server(client, agent, model):
+    model.seen.clear()
+    assert find(client, model.url, agent_id=agent).json() == ["Large", "small"]
+    assert model.seen == [("/v1/models", f"Bearer {KEY}")]
+    refused = find(client, model.url.replace("127.0.0.1", "localhost"), agent_id=agent)
+    assert refused.status_code == 422 and "API key again" in refused.json()["detail"]
+    assert find(client, model.url, agent_id=agent, key="").status_code == 200
+    assert model.seen[1:] == [("/v1/models", None)]
+
+
+@pytest.mark.parametrize(
+    ("status", "models", "reason"),
+    [
+        (401, "", "needs an API key"),
+        (404, "", "no list of models"),
+        (200, "<html>", "didn't send a list"),
+        (200, "[]", "didn't send a list"),
+        (200, '{"data": [1]}', "didn't send a list"),
+    ],
+)
+def test_says_why_there_is_no_list(client, model, status, models, reason):
+    model.check_status, model.models = status, models
+    answer = find(client, model.url)
+    assert answer.status_code == 422 and reason in answer.json()["detail"]
+    assert find(client, "nonsense").status_code == 422
+
+
+def test_only_the_admin_can_list_models(client, model):
+    client.cookies.clear()
+    assert find(client, model.url).status_code == 401 and not model.seen
 
 
 def test_changing_an_agent_that_is_off_keeps_it_off(client, agent, model):

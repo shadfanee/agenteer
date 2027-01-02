@@ -8,8 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, StringConstraints, ValidationError
 
 from agenteller.access import devices, invites, password
+from agenteller.agents.agent import AgentProblem
 from agenteller.agents.registry import LARGEST_PHOTO, NameTaken
-from agenteller.agents.web_address import WebAddressSettings, origin
+from agenteller.agents.web_address import ModelServer, WebAddressAgent, WebAddressSettings, origin
 from agenteller.database import LogKind
 from agenteller.signin import signed_in_only
 
@@ -26,6 +27,14 @@ class NewConnection(BaseModel):
     url: str
     model: str
     key: str | None = None
+
+
+class ModelSearch(BaseModel):
+    """Where to look for models. For an agent that has a key already, it can be left out."""
+
+    url: str
+    key: str | None = None
+    agent_id: str | None = None
 
 
 class NewAgent(BaseModel):
@@ -122,7 +131,7 @@ def create_console(host: "Host") -> APIRouter:
         if new.connection == "address":
             if not new.settings:
                 raise HTTPException(422, "Enter the address and the model.")
-            settings = _checked(new.settings, new.settings.key or "")
+            settings = _checked(WebAddressSettings, url=new.settings.url, model=new.settings.model, key=new.settings.key or "")
         try:
             return {"id": host.agents.add(new.name, new.connection, settings)}
         except NameTaken:
@@ -137,15 +146,32 @@ def create_console(host: "Host") -> APIRouter:
             raise HTTPException(409, "Another agent already has this name.") from None
         host.send_profile(agent_id)
 
+    def key_for(agent_id: str, url: str, key: str | None) -> str:
+        """The new key, or the saved one if there is none."""
+        if key is not None:
+            return key
+        saved = host.agents.settings(agent_id)
+        if saved["key"] and origin(_checked(ModelServer, url=url)["url"]) != origin(saved["url"]):
+            # Otherwise someone at the console could have the key sent to a server of their own.
+            raise HTTPException(422, "Enter the API key again, because the address is on another server.")
+        return saved["key"]
+
+    @api.post("/models")
+    async def models(search: ModelSearch) -> list[str]:
+        """What a server offers, for choosing a model."""
+        key = search.key or ""
+        if search.agent_id and existing(search.agent_id)["connection"] == "address":
+            key = key_for(search.agent_id, search.url, search.key)
+        try:
+            return await WebAddressAgent("", _checked(ModelServer, url=search.url, key=key), lambda state: None).models()
+        except AgentProblem as problem:
+            raise HTTPException(422, str(problem)) from None
+
     @api.put("/agents/{agent_id}/connection", status_code=204)
     async def change_connection(agent_id: str, new: NewConnection) -> None:
         if existing(agent_id)["connection"] != "address":
             raise HTTPException(409, "This agent has no address to change.")
-        saved = host.agents.settings(agent_id)
-        settings = _checked(new, saved["key"] if new.key is None else new.key)
-        if new.key is None and saved["key"] and origin(settings["url"]) != origin(saved["url"]):
-            # Otherwise someone at the console could have the key sent to a server of their own.
-            raise HTTPException(422, "Enter the API key again, because the address is on another server.")
+        settings = _checked(WebAddressSettings, url=new.url, model=new.model, key=key_for(agent_id, new.url, new.key))
         await host.agents.change_settings(agent_id, settings)
 
     @api.delete("/agents/{agent_id}", status_code=204)
@@ -242,9 +268,9 @@ def _log(row) -> dict:
     }
 
 
-def _checked(new: NewConnection, key: str) -> dict:
+def _checked(kind: type[ModelServer], **settings: str) -> dict:
     try:
-        return WebAddressSettings(url=new.url, model=new.model, key=key).model_dump()
+        return kind(**settings).model_dump()
     except ValidationError as error:
         problem = error.errors()[0]
         texts = {"model": "Enter the name of the model.", "key": "That isn't an API key."}

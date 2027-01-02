@@ -178,6 +178,9 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
 export const addAgent = (name: string, connection: Connection, settings?: WebAddress) =>
 	send('POST', '/agents', { name, connection, settings });
 export const changeConnection = (id: string, settings: WebAddress) => send('PUT', `/agents/${id}/connection`, settings);
+/** The names of the models a server has. Without a key, the one saved for the agent is used. */
+export const findModels = async (url: string, key?: string, agentId?: string): Promise<string[]> =>
+	(await send('POST', '/models', { url, key, agent_id: agentId })).json();
 export const renameAgent = (id: string, name: string) => send('PATCH', `/agents/${id}`, { name });
 export const removeAgent = (id: string) => send('DELETE', `/agents/${id}`);
 export const startAgent = (id: string) => send('POST', `/agents/${id}/start`);

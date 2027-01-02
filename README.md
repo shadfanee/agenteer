@@ -27,6 +27,36 @@ An agent running on this computer is reached at `host.docker.internal` instead o
 It also has to accept connections from Docker: one that only listens on `127.0.0.1` can't be reached from there.
 Agenteller can't start programs on this computer from inside Docker. For that, run it without Docker.
 
+### Use Ollama with Docker
+
+With Docker Desktop, on a Mac or Windows, Ollama works as it is: use the address `http://host.docker.internal:11434`.
+
+On Linux, Ollama only accepts connections from the computer itself, and a container counts as outside. Let it listen on
+Docker's own network instead. Other computers can't reach that one, which matters because Ollama has no password.
+
+1. Find the address of Docker's network. It's usually `172.17.0.1`:
+
+   ```sh
+   docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'
+   ```
+
+2. Run `sudo systemctl edit ollama`, and add these lines with that address:
+
+   ```ini
+   [Unit]
+   After=docker.service
+   Wants=docker.service
+
+   [Service]
+   Environment="OLLAMA_HOST=172.17.0.1:11434"
+   ```
+
+3. Run `sudo systemctl restart ollama`.
+4. In the console, use the address `http://host.docker.internal:11434`, and leave the API key empty.
+
+The `ollama` command then needs the address too, such as `OLLAMA_HOST=172.17.0.1:11434 ollama list`. If the console says that
+Ollama didn't answer in time, a firewall on the computer is probably blocking port 11434 for containers.
+
 ## Run it without Docker
 
 You need [uv](https://docs.astral.sh/uv/) and Node 22 or later.

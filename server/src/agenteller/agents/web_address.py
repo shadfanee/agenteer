@@ -17,6 +17,8 @@ from agenteller.agents.agent import Agent, AgentLost, AgentProblem, Request, Tex
 CHECK_TIME = 10  # seconds
 REPLY_TIME = httpx2.Timeout(10, read=600)  # loading a large model can take minutes before the first word
 LONGEST_LINE = 1_000_000  # characters
+MOST_MODELS = 1000
+LONGEST_LIST = 5_000_000  # characters
 LONGEST_ERROR = 300  # characters
 IN_DOCKER = Path("/.dockerenv").exists()
 
@@ -39,11 +41,14 @@ def clean_url(text: str) -> str:
     return urlunsplit((url.scheme, url.netloc, path or "/v1", "", ""))
 
 
-class WebAddressSettings(BaseModel):
+class ModelServer(BaseModel):
     url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500), AfterValidator(clean_url)]
-    model: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
     key: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000, pattern=r"^[!-~]*$")] = ""
     """Empty if the server doesn't need one."""
+
+
+class WebAddressSettings(ModelServer):
+    model: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
 def origin(url: str) -> tuple[str, str]:
@@ -55,13 +60,16 @@ def origin(url: str) -> tuple[str, str]:
 class WebAddressAgent(Agent):
     _client: httpx2.AsyncClient | None = None
 
-    async def start(self) -> None:
+    def _connect(self) -> httpx2.AsyncClient:
         settings = self.settings
         headers = {"Authorization": f"Bearer {settings['key']}"} if settings["key"] else {}
         # Redirects aren't followed and the computer's own settings aren't used, so the key only goes to this address.
-        self._client = httpx2.AsyncClient(
+        return httpx2.AsyncClient(
             base_url=settings["url"] + "/", headers=headers, timeout=CHECK_TIME, follow_redirects=False, trust_env=False
         )
+
+    async def start(self) -> None:
+        self._client = self._connect()
         try:
             response = await self._client.get("models")
             if response.status_code in (403, 404, 405):
@@ -75,6 +83,25 @@ class WebAddressAgent(Agent):
             raise AgentProblem(f"{self._server} answers, but not at this address. It usually ends with /v1.")
         if not response.is_success:
             raise AgentProblem(self._refusal(response.status_code, response.text))
+
+    async def models(self) -> list[str]:
+        """The names of the models the server has, for choosing one. Needs no start."""
+        async with self._connect() as client:
+            try:
+                async with client.stream("GET", "models") as response:
+                    text = await _start_of(response, LONGEST_LIST)
+            except httpx2.HTTPError as error:
+                raise AgentProblem(self._why(error)) from error
+        if response.status_code in (404, 405):
+            raise AgentProblem(f"{self._server} has no list of models at this address. Check the address, or type the name.")
+        if not response.is_success:
+            raise AgentProblem(self._refusal(response.status_code, text))
+        try:
+            models = json.loads(text)["data"]
+            names = {model["id"] for model in models if isinstance(model["id"], str)}
+        except (ValueError, KeyError, TypeError):
+            raise AgentProblem(f"{self._server} didn't send a list of models. Type the name instead.") from None
+        return sorted(names, key=str.lower)[:MOST_MODELS]
 
     async def stop(self) -> None:
         client, self._client = self._client, None
@@ -180,11 +207,11 @@ async def _lines(response: httpx2.Response) -> AsyncIterator[str]:
         yield rest
 
 
-async def _start_of(response: httpx2.Response) -> str:
+async def _start_of(response: httpx2.Response, most: int = 10_000) -> str:
     text = ""
     async for part in response.aiter_text():
         text += part
-        if len(text) > 10_000:
+        if len(text) > most:
             break
     return text
 

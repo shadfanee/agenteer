@@ -45,7 +45,7 @@
 		<Dialog.Header><Dialog.Title>Change {agent.name}'s connection</Dialog.Title></Dialog.Header>
 		<Dialog.Description class="sr-only">Where the model is and how to reach it.</Dialog.Description>
 		<form onsubmit={save} class="grid gap-4 text-sm">
-			<WebAddressFields bind:url bind:model bind:key hasKey={agent.settings?.hasKey && !removesKey} />
+			<WebAddressFields bind:url bind:model bind:key hasKey={agent.settings?.hasKey && !removesKey} agentId={agent.id} />
 			{#if agent.settings?.hasKey && !key}
 				<label class="flex items-center gap-2">
 					<input type="checkbox" bind:checked={removesKey} class="size-4 accent-primary" />
