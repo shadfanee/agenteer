@@ -2,12 +2,15 @@
 
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 try:
     import fcntl
 except ImportError:  # Windows
+    import msvcrt
+
     fcntl = None
 
 
@@ -26,6 +29,13 @@ class Link:
 
 def folder() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agenteller-connector"
+
+
+def data_folder() -> Path:
+    """Where the install script puts the connector, and the connector puts adapters. Can be deleted as a whole."""
+    if sys.platform == "win32":
+        return Path(os.environ["LOCALAPPDATA"]) / "agenteller-connector"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "agenteller-connector"
 
 
 def file() -> Path:
@@ -56,12 +66,14 @@ def only_one():
     """Returns something to keep while the connector runs, or None if another one is running already."""
     folder().mkdir(parents=True, exist_ok=True)
     lock = open(folder() / "running.lock", "w")
-    if fcntl:
-        try:
+    try:
+        if fcntl:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            lock.close()
-            return None
+        else:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        lock.close()
+        return None
     return lock
 
 

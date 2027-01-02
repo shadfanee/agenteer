@@ -12,6 +12,7 @@ from starlette.routing import WebSocketRoute
 from starlette.types import Scope
 from starlette.websockets import WebSocket
 
+from agenteller import installer
 from agenteller.access import certificate
 from agenteller.access.gate import Gate
 from agenteller.access.login import FailedLogins
@@ -142,4 +143,4 @@ def create_device_app(host: Host) -> Starlette:
         else:
             await Connection(socket, host).run()
 
-    return Starlette(routes=[WebSocketRoute("/{path:path}", connect)])
+    return Starlette(routes=[WebSocketRoute("/{path:path}", connect), *installer.routes(host)])

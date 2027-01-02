@@ -1,16 +1,19 @@
 """The real connector and the real server, over a real connection, with a small agent at the end."""
 
 import asyncio
+import hashlib
+import io
 import json
 import os
 import socket
 import sys
+import tarfile
 import time
 from contextlib import asynccontextmanager
 
 import pytest
 import uvicorn
-from agenteller_connector import connection, known, storage
+from agenteller_connector import adapters, connection, known, storage
 from agenteller_connector.commands import read_code
 from agenteller_connector.connection import NotLinked, Session, WrongServer, open_socket, stay_connected
 from agenteller_connector.program import CantOpen, choose_folder
@@ -48,7 +51,9 @@ for line in sys.stdin:
 def this_computer(tmp_path, monkeypatch):
     """A home folder with one agent in it, and none of the real ones."""
     (tmp_path / "home").mkdir()
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    for name in ("HOME", "USERPROFILE", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.setattr(known, "AGENTS", ())
     monkeypatch.setattr(registry, "PAUSES", (0.05,))
     monkeypatch.setattr(connection, "PAUSES", (0.05,))
@@ -272,6 +277,50 @@ def test_own_agents_can_be_added_and_removed():
             known.add_own(name, command)
     assert known.remove_own("my shell") and not known.remove_own("my shell")
     assert [agent.id for agent in known.find_all()] == ["echo"]
+
+
+def test_no_empty_list_is_left_behind():
+    known.remove_own("echo")
+    assert not known.own_file().exists()
+
+
+def test_a_missing_adapter_is_downloaded_and_checked(host, tmp_path, monkeypatch):
+    content = f"#!{sys.executable}\n{AGENT}".encode()
+    with tarfile.open(tmp_path / "adapter.tar.gz", "w:gz") as archive:
+        for name, data in {"thing-acp": content, "other": b"not wanted"}.items():
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            archive.addfile(entry, io.BytesIO(data))
+    right = hashlib.sha256((tmp_path / "adapter.tar.gz").read_bytes()).hexdigest()
+
+    def offer_checksum(checksum):
+        kinds = {adapters.this_computer(): ("adapter.tar.gz", checksum)}
+        adapter = adapters.Adapter("thing-acp", "1", tmp_path.as_uri() + "/", kinds)
+        monkeypatch.setattr(adapters, "ADAPTERS", {"thing": adapter})
+        monkeypatch.setattr(known, "ADAPTERS", adapters.ADAPTERS)
+        return adapter.file
+
+    monkeypatch.setattr(known, "AGENTS", (known.Known("thing", "Thing", ("thing-acp",), sys.executable),))
+    offer()
+
+    async def work():
+        async with served(host), connected(host) as computer:
+            link = host.computers.link(computer)
+            assert link.programs[0].can_set_up and "needs its adapter" in link.programs[0].problem
+            await link.set_up("thing")
+            await until(lambda: "wasn't the expected file" in link.programs[0].problem)
+            assert not file.exists() and not list(file.parent.parent.iterdir())
+            offer_checksum(right)
+            await link.set_up("thing")
+            await until(lambda: not link.programs[0].problem)
+            assert file.exists() and [other.name for other in file.parent.iterdir()] == [file.name]
+            if sys.platform != "win32":  # where a script can't be opened like a program
+                settings = {"computer": computer, "program": "thing", "folder": os.environ["HOME"]}
+                agent = host.agents.add("Thing", "program", settings)
+                await until(lambda: host.agents.state(agent) == "ready")
+
+    file = offer_checksum("0" * 64)
+    asyncio.run(work())
 
 
 def test_only_one_connector_runs():

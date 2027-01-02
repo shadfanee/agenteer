@@ -19,6 +19,18 @@ The console makes a code: this JSON, encoded as base64url.
 It links one computer and expires after 10 minutes. The server keeps only the secret's SHA-256 hash. The connector makes its
 own P-256 key. The server keeps the public key, and the private one stays in a file that only the user can read.
 
+## Installing
+
+While a code is waiting to be used, the same port also gives out these files over HTTPS. Otherwise they don't exist.
+
+| Path | What it is |
+| --- | --- |
+| `/_connector/install.sh`, `/_connector/install.ps1` | The script that the console's line runs, for Linux and Mac, and for Windows |
+| `/_connector/connector.whl` | The connector |
+| `/_connector/requirements.txt` | The packages it needs, with their checksums |
+
+The console's line has the SHA-256 of the server's public key, which `curl` checks with `--pinnedpubkey`. The scripts do the same.
+
 ## Connecting
 
 The connector tries each address in turn, at the path `/_connector` of the port that devices use. It accepts the certificate
@@ -37,7 +49,8 @@ whoever answers there. The limits for strangers are the same as for devices, and
 
 | From | Message | Meaning |
 | --- | --- | --- |
-| Connector | `agents`: `agents` | The agents on the computer have changed. Each has an `id` and a `name`, and if it can't be opened yet, a `problem` and maybe a `command` that solves it. |
+| Connector | `agents`: `agents` | The agents on the computer have changed. Each has an `id` and a `name`, and if it can't be opened yet, a `problem` and maybe a `command` that solves it. `can_set_up` says whether the connector can solve it by itself, and `is_setting_up` whether it's doing so. |
+| Server | `set_up`: `agent` | Download what the agent with this `id` needs. The connector decides what that is, and checks it. An `agents` message follows when it's done or has failed. |
 | Server | `addresses`: `addresses` | Where the server can be found from now on. |
 | Server | `open`: `channel`, `agent`, `folder` | Open the agent with this `id`. The server makes the channel's number, and never uses one twice. |
 | Connector | `opened`: `channel`, `folder`, `asking_mode` | It's open. `asking_mode` is the ACP mode in which it asks before it changes something, or empty. The server switches every session to it. |

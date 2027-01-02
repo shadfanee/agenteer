@@ -7,9 +7,11 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, StringConstraints, ValidationError
 
+from agenteller import installer
 from agenteller.access import computers, devices, invites, password
 from agenteller.agents.agent import AgentProblem
 from agenteller.agents.registry import LARGEST_PHOTO, NameTaken
+from agenteller.agents.rpc import PipeClosed
 from agenteller.agents.web_address import ModelServer, WebAddressAgent, WebAddressSettings, origin
 from agenteller.database import LogKind
 from agenteller.signin import signed_in_only
@@ -274,7 +276,25 @@ def create_console(host: "Host") -> APIRouter:
         code = computers.create_code(host.database, host.connector_addresses, host.certificate.fingerprint)
         detail = f"It links one computer and lasts {computers.LIFETIME // 60} minutes."
         host.database.log("Code for a computer created", None, "security", detail)
-        return {"code": code, "lifetime": computers.LIFETIME}
+        here, *other = host.connector_addresses
+        return {
+            "code": code,
+            "lifetime": computers.LIFETIME,
+            "here": installer.lines(host, here, code),
+            "elsewhere": installer.lines(host, other[0], code) if other else None,
+        }
+
+    @api.post("/computers/{computer_id}/programs/{program_id}/setup", status_code=202)
+    async def set_up_program(computer_id: str, program_id: str) -> None:
+        link = host.computers.link(computer_id)
+        program = link and next((program for program in link.programs if program.id == program_id), None)
+        if not program or not program.can_set_up:
+            raise HTTPException(409, "This can't be set up from here.")
+        try:
+            await link.set_up(program_id)
+        except PipeClosed as closed:
+            raise HTTPException(409, str(closed)) from None
+        host.database.log(f"Setting up {program.name} on {link.name}", None, "device", "Its adapter is downloaded there.")
 
     @api.delete("/computers/{computer_id}", status_code=204)
     async def remove_computer(computer_id: str) -> None:

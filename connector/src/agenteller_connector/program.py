@@ -6,11 +6,16 @@ import json
 import logging
 import os
 import signal
+import subprocess
+import sys
 from collections import deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from agenteller_connector.known import Found, search_path
+
+if sys.platform == "win32":
+    from agenteller_connector.windows import Job
 
 LARGEST_LINE = 64_000_000  # bytes
 STOP_TIME = 5  # seconds it has to end by itself
@@ -27,7 +32,7 @@ def choose_folder(agent: Found, folder: str) -> Path:
         raise CantOpen(f"{agent.name} has no folder to work in yet. Choose one in Agenteller, under Connection.")
     chosen = Path(os.path.expanduser(folder))
     if not chosen.is_absolute():
-        raise CantOpen("The folder has to start with / or ~.")
+        raise CantOpen("Enter the whole folder, such as ~/projects/website.")
     if not chosen.is_dir():
         raise CantOpen(f"There is no folder {folder} on this computer.")
     return chosen.resolve()
@@ -36,6 +41,7 @@ def choose_folder(agent: Found, folder: str) -> Path:
 class Program:
     def __init__(self, agent: Found, process: asyncio.subprocess.Process) -> None:
         self._agent, self._process = agent, process
+        self._job = Job(process.pid) if sys.platform == "win32" else None
         self._said: deque[str] = deque(maxlen=20)
         self._listening = asyncio.create_task(self._listen())
         self._ending = asyncio.create_task(self._clear_up())
@@ -48,10 +54,16 @@ class Program:
                 *agent.command, cwd=folder, env={**os.environ, "PATH": search_path(), **agent.variables},
                 stdin=pipe, stdout=pipe, stderr=pipe, limit=LARGEST_LINE,
                 start_new_session=True,  # so that everything it starts can be ended with it
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
             )  # fmt: skip
         except OSError as error:
             raise CantOpen(f"{agent.name} couldn't be started: {error.strerror}.") from error
-        return cls(agent, process)
+        try:
+            return cls(agent, process)
+        except OSError as error:  # only on Windows, such as when it has already ended
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            raise CantOpen(f"{agent.name} stopped right away.") from error
 
     async def write(self, line: str) -> None:
         """Does nothing once the program has ended, because `read_all` says so."""
@@ -93,19 +105,31 @@ class Program:
         """
         while self._process.returncode is None:
             await asyncio.sleep(0.1)
-        self._signal(signal.SIGKILL)
+        self._end_all()
 
     async def close(self) -> None:
         """Ends it and everything it started."""
         self._process.stdin.close()
-        for ending in (None, signal.SIGTERM, signal.SIGKILL):
-            if ending:
-                self._signal(ending)
+        for end in (None, self._ask_to_end, self._end_all):
+            if end:
+                end()
             done, _ = await asyncio.wait([self._ending], timeout=STOP_TIME)
             if done:
                 break
         self._ending.cancel()
         self._listening.cancel()
+
+    def _ask_to_end(self) -> None:
+        if self._job:
+            self._job.end()  # Windows can't ask
+        else:
+            self._signal(signal.SIGTERM)
+
+    def _end_all(self) -> None:
+        if self._job:
+            self._job.end()
+        else:
+            self._signal(signal.SIGKILL)
 
     def _signal(self, ending: signal.Signals) -> None:
         with contextlib.suppress(ProcessLookupError, PermissionError):

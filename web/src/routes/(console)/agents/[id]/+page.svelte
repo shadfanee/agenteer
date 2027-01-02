@@ -20,7 +20,7 @@
 
 	const isPasswordOn = $derived(agent?.hasPassword && server.allowsPasswords);
 
-	let isAddingDevice = $state(false);
+	let isAddingDevice = $state(!!page.state.connectsDevice); // right after the agent was added
 	let isChangingConnection = $state(false);
 	let isChangingFolder = $state(false);
 	let isSettingPassword = $state(false);

@@ -5,9 +5,13 @@ import asyncio
 import contextlib
 import json
 import logging
+import logging.handlers
 import os
+import shutil
 import signal
+import subprocess
 import sys
+from pathlib import Path
 
 from websockets.exceptions import WebSocketException
 
@@ -31,10 +35,11 @@ def main() -> None:
     run_parser = commands.add_parser("run", help="run in this terminal instead of the background")
     run_parser.add_argument("--in-background", action="store_true", help=argparse.SUPPRESS)
     commands.add_parser("unlink", help="stop, and forget the server")
+    commands.add_parser("uninstall", help="unlink, and remove the connector from this computer")
     arguments = parser.parse_args()
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         sys.exit("Run this as yourself, not as root. Agents would be able to change everything on this computer.")
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+    _set_up_logs(getattr(arguments, "in_background", False))
     logging.getLogger("websockets").setLevel(logging.ERROR)
     try:
         if arguments.command == "link":
@@ -56,6 +61,8 @@ def main() -> None:
             start()
         elif arguments.command == "stop":
             print("Stopped." if service.stop() else "It isn't set up to run in the background.")
+        elif arguments.command == "uninstall":
+            uninstall()
         else:
             service.stop()
             print("Unlinked. Also remove this computer in Agenteller." if storage.forget() else "This computer isn't linked.")
@@ -66,6 +73,38 @@ def main() -> None:
             sys.exit(str(problem))
     except KeyboardInterrupt:
         sys.exit("\nStopped.")
+
+
+def _set_up_logs(in_background: bool) -> None:
+    """In the background only Linux keeps what it prints, so elsewhere it goes into a file."""
+    handlers = None
+    if in_background and sys.platform != "linux":
+        storage.folder().mkdir(parents=True, exist_ok=True)
+        file = storage.folder() / "connector.log"
+        handlers = [logging.handlers.RotatingFileHandler(file, maxBytes=1_000_000, backupCount=1, encoding="utf-8")]
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%Y-%m-%d %H:%M:%S", handlers=handlers)
+
+
+def uninstall() -> None:
+    folder = storage.data_folder()
+    if folder not in Path(sys.executable).parents:
+        sys.exit("It wasn't installed with Agenteller's line. Use `unlink`, and then remove it the way you installed it.")
+    service.stop()
+    storage.forget()
+    for name in ("running.lock", "running.pid", "connector.log", "connector.log.1"):
+        (storage.folder() / name).unlink(missing_ok=True)
+    with contextlib.suppress(OSError):  # the user's own agents.json stays
+        storage.folder().rmdir()
+    command = Path.home() / ".local" / "bin" / "agenteller-connector"
+    if command.is_symlink() and folder in Path(os.readlink(command)).parents:
+        command.unlink()
+    print("Removed. Also remove this computer in Agenteller.")
+    if sys.platform == "win32":  # it can't delete a program that's still running, such as this one
+        later = f'ping -n 3 127.0.0.1 >nul & rmdir /s /q "{folder}"'
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen(f'cmd /d /s /c "{later}"', creationflags=flags, cwd=Path.home())
+    else:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def read_code(code: str) -> tuple[storage.Link, str]:
@@ -110,9 +149,11 @@ async def run(waits: bool) -> None:
         if not waits:
             sys.exit("The connector is already running on this computer. One is enough for all agents.")
         await asyncio.sleep(2)
+    service.process_file().write_text(str(os.getpid()))
     task = asyncio.current_task()
-    for ending in (signal.SIGTERM, signal.SIGHUP):
-        asyncio.get_running_loop().add_signal_handler(ending, task.cancel)
+    if sys.platform != "win32":
+        for ending in (signal.SIGTERM, signal.SIGHUP):
+            asyncio.get_running_loop().add_signal_handler(ending, task.cancel)
     with contextlib.suppress(asyncio.CancelledError):  # a signal
         await stay_connected(link, lambda address: logging.info("Connected to Agenteller at %s", address))
     lock.close()
@@ -127,6 +168,7 @@ def show_status() -> None:
         lock.close()
     found = known.find_all()
     for agent in found:
-        print(f"{agent.name}: {agent.problem or 'ready'}{f' Install it with: {agent.install}' if agent.install else ''}")
+        install = "" if not agent.install else " Agenteller sets it up." if agent.can_set_up else f" Install it with: {agent.install}"
+        print(f"{agent.name}: {agent.problem or 'ready'}{install}")
     if not found:
         print("No agents were found.")

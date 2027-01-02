@@ -9,7 +9,10 @@ dependencies = ["cryptography", "fastapi", "httpx2>=2.18.4", "uvicorn", "websock
 agenteller = "agenteller.commands:main"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "certifi>=2026.11.20",
+    "pytest",
+]
 
 [build-system]
 requires = ["uv_build>=0.9"]

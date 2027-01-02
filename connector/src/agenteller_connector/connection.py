@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
-from agenteller_connector import known, storage
+from agenteller_connector import adapters, known, storage
 from agenteller_connector.program import CantOpen, Program, choose_folder
 
 VERSION = 1
@@ -109,6 +109,9 @@ class Session:
         self._parts: dict[int, list[str]] = {}
         self._open: dict[int, asyncio.Task] = {}
         self._offered: list[dict] = []
+        self._setting_up: dict[str, asyncio.Task] = {}
+        self._failed: dict[str, str] = {}
+        """Why agents couldn't be set up, by their ID."""
 
     async def run(self, address: str, secret: str | None, on_connected: Callable[[str], None], stays: bool = True) -> None:
         """Returns when the connection ends, or after the login if it doesn't stay."""
@@ -124,7 +127,7 @@ class Session:
                 async for text in self._socket:
                     await self._handle(json.loads(text))
             finally:
-                tasks = [looking, *self._open.values()]
+                tasks = [looking, *self._open.values(), *self._setting_up.values()]
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
@@ -139,7 +142,7 @@ class Session:
         signed = key.sign(PURPOSE + from_base64url(challenge["nonce"]) + fingerprint, ec.ECDSA(hashes.SHA256()))
         extra = {"invite": secret} if secret else {}
         await self._send(type="login", public_key=base64url(public), signature=base64url(signed), **extra)
-        self._offered = _offer()
+        self._offered = self._offer()
         # Sent at once, and ignored by the server if it doesn't let this computer in.
         name = platform.node().split(".")[0][:100] or "Computer"
         with contextlib.suppress(WebSocketException):  # what it answered can still be read
@@ -161,14 +164,42 @@ class Session:
     async def _look_again(self) -> None:
         while True:
             await asyncio.sleep(LOOK_AGAIN)
-            try:
-                offered = _offer()
-            except storage.Unusable as problem:
-                log.warning("%s", problem)
-                continue
-            if offered != self._offered:
-                self._offered = offered
-                await self._send(type="agents", agents=offered)
+            await self._tell_changes()
+
+    async def _tell_changes(self) -> None:
+        try:
+            offered = self._offer()
+        except storage.Unusable as problem:
+            log.warning("%s", problem)
+            return
+        if offered != self._offered:
+            self._offered = offered
+            await self._send(type="agents", agents=offered)
+
+    def _offer(self) -> list[dict]:
+        return [
+            {
+                "id": agent.id,
+                "name": agent.name,
+                "problem": agent.problem and self._failed.get(agent.id, agent.problem),
+                "command": agent.install if agent.problem else "",
+                "can_set_up": agent.can_set_up,
+                "is_setting_up": agent.id in self._setting_up,
+            }
+            for agent in known.find_all()
+        ]
+
+    async def _set_up(self, agent_id: str) -> None:
+        try:
+            await self._tell_changes()
+            log.info("Downloading what %s needs", agent_id)
+            await asyncio.to_thread(adapters.download, agent_id)
+        except adapters.CantSetUp as problem:
+            self._failed[agent_id] = str(problem)
+        finally:
+            self._setting_up.pop(agent_id, None)
+        with contextlib.suppress(WebSocketException):
+            await self._tell_changes()
 
     async def _handle(self, message: dict) -> None:
         channel = message.get("channel")
@@ -183,6 +214,12 @@ class Session:
                     self._channels[channel].put_nowait("".join(self._parts.pop(channel)))
             case "close" if channel in self._open:
                 self._open[channel].cancel()
+            case "set_up":
+                agent_id = message["agent"]
+                can = any(agent.id == agent_id and agent.can_set_up for agent in known.find_all())
+                if can and agent_id not in self._setting_up:
+                    self._failed.pop(agent_id, None)
+                    self._setting_up[agent_id] = asyncio.create_task(self._set_up(agent_id))
             case "addresses":
                 self._keep(message["addresses"])
 
@@ -223,10 +260,3 @@ class Session:
         for start in range(0, len(line), LARGEST_PART):
             more = {"more": True} if start + LARGEST_PART < len(line) else {}
             await self._send(type="message", channel=channel, text=line[start : start + LARGEST_PART], **more)
-
-
-def _offer() -> list[dict]:
-    return [
-        {"id": agent.id, "name": agent.name, "problem": agent.problem, "command": agent.install if agent.problem else ""}
-        for agent in known.find_all()
-    ]

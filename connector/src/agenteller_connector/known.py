@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agenteller_connector import storage
+from agenteller_connector.adapters import ADAPTERS
 
 FOLDERS = ("~/.local/bin", "~/.npm-global/bin", "~/.bun/bin", "~/.cargo/bin", "/opt/homebrew/bin", "/usr/local/bin")
 """Where programs often are, because one that starts with the computer finds fewer than a terminal does."""
@@ -42,6 +43,8 @@ class Found:
     command: tuple[str, ...]
     problem: str = ""
     install: str = ""
+    can_set_up: bool = False
+    """Whether the connector can solve the problem by itself."""
     asking_mode: str = ""
     variables: dict[str, str] = field(default_factory=dict)
 
@@ -71,7 +74,10 @@ def find_all() -> list[Found]:
     found = {}
     for agent in (*AGENTS, *_own()):
         program = _where(agent.program or agent.command[0])
+        adapter = ADAPTERS.get(agent.id) if agent in AGENTS else None
         command = _where(agent.command[0])
+        if not command and adapter and adapter.file.is_file():
+            command = str(adapter.file)
         if not program:
             continue
         if command:
@@ -80,7 +86,8 @@ def find_all() -> list[Found]:
             found[agent.id] = Found(agent.id, agent.name, whole, asking_mode=agent.asking_mode, variables=variables)
         else:
             problem = f"{agent.name} needs its adapter, {agent.command[0]}."
-            found[agent.id] = Found(agent.id, agent.name, agent.command, problem, agent.install)
+            can_set_up = bool(adapter and adapter.is_available)
+            found[agent.id] = Found(agent.id, agent.name, agent.command, problem, agent.install, can_set_up)
     return list(found.values())
 
 
@@ -122,6 +129,8 @@ def _read_file() -> dict:
 
 
 def _save_own(listed: dict) -> None:
+    if not listed:
+        return own_file().unlink(missing_ok=True)
     own_file().parent.mkdir(parents=True, exist_ok=True)
     unfinished = own_file().with_suffix(".new")
     unfinished.write_text(json.dumps(listed, indent=2, ensure_ascii=False) + "\n")

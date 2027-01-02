@@ -42,6 +42,9 @@ class Program(BaseModel):
     """Why it can't be opened yet. Empty if it can."""
     command: str = Field(default="", max_length=300)
     """What to type on that computer to solve the problem."""
+    can_set_up: bool = False
+    """Whether the connector can solve it by itself."""
+    is_setting_up: bool = False
 
 
 class Programs(BaseModel):
@@ -229,6 +232,10 @@ class Link:
             case "closed" if channel:
                 reason = message.get("reason")
                 channel.end(reason[:300] if isinstance(reason, str) and reason else "It stopped by itself.")
+
+    async def set_up(self, program: str) -> None:
+        """Has the connector download what the agent needs. It says so once that's done."""
+        await self.send({"type": "set_up", "agent": program})
 
     async def open(self, program: str, folder: str) -> Channel:
         self._last_channel += 1

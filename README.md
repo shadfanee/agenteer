@@ -61,20 +61,13 @@ Ollama didn't answer in time, a firewall on the computer is probably blocking po
 ## Connect an agent on a computer
 
 The connector is a small program that runs next to your agents. It calls Agenteller and opens an agent when you chat with it,
-so that computer needs no open port. It can be the computer Agenteller runs on or another one. For now it's for Linux and Mac.
+so that computer needs no open port. It can be the computer Agenteller runs on or another one, with Linux, a Mac or Windows 11.
 
-You need [uv](https://docs.astral.sh/uv/).
-
-1. On the computer your agent is on, install the connector from this repository's folder:
-
-   ```sh
-   uv tool install ./connector
-   ```
-
-2. In the console, select **Add agent**, then **On a computer**. Copy the command it shows and run it there. It links the
-   computer and keeps the connector running in the background, also after a restart.
-3. Choose the agent and a folder for it to work in. If it needs something else first, such as an adapter, the console shows
-   the command for it.
+1. In the console, select **Add agent**, then **Agent on a computer**. Say where the agent is, and copy the line it shows.
+2. Paste the line into a terminal on that computer, or into PowerShell on Windows. It installs the connector, links the
+   computer, and keeps the connector running in the background, also after a restart.
+3. Back in the console, choose the agent and a folder for it to work in. Claude Code also needs an adapter: select
+   **Set up**, and the connector downloads it. For Codex, the console shows a command to run, which needs Node.
 
 One connector is enough for all agents on a computer, and they can work at the same time.
 
@@ -95,17 +88,32 @@ add one that speaks the [Agent Client Protocol](https://agentclientprotocol.com)
 agenteller-connector add "Atlas" atlas --acp
 ```
 
-Other commands are `status`, `start`, `stop`, `remove` and `unlink`. After updating the connector with
-`uv tool install --reinstall ./connector`, run `agenteller-connector start` again.
+Other commands are `status`, `start`, `stop`, `remove`, `unlink` and `uninstall`. To update the connector, paste a new line.
+
+### What the line installs
+
+The line has the fingerprint of your server's key. `curl` only accepts what comes from that server, and the server only gives
+out the connector while a code is waiting to be used. The [script](server/src/agenteller/install) needs no administrator. It
+puts everything into one folder, `~/.local/share/agenteller-connector` or `%LOCALAPPDATA%\agenteller-connector`:
+
+- the connector, from your own server
+- its own Python, from the makers of [uv](https://docs.astral.sh/uv/), and the connector's packages from PyPI, all checked
+  against known checksums
+- adapters, from their makers and only the exact version that the connector knows
+
+`agenteller-connector uninstall` removes all of it. To install the connector by yourself instead, run
+`uv tool install ./connector` in this repository's folder, and then `agenteller-connector link` with the code at the end of
+the line.
 
 How the connector and the server talk is described in [docs/connector.md](docs/connector.md).
 
 ## Run it without Docker
 
-You need [uv](https://docs.astral.sh/uv/) and Node 22 or later.
+You need [uv](https://docs.astral.sh/uv/) and Node 22 or later. The second line builds the connector that the console gives out.
 
 ```sh
 cd web && npm install && npm run build
+cd ../connector && uv build --wheel && uv export --locked --no-dev --no-emit-project -o dist/requirements.txt
 cd ../server && uv run agenteller
 ```
 
