@@ -37,6 +37,21 @@ class Running:
     try_now: asyncio.Event = field(default_factory=asyncio.Event)
 
 
+class SavedSessions:
+    """See `Sessions` in agent.py."""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    def get(self, chat_id: str) -> str | None:
+        row = self._database.one("SELECT session FROM chats WHERE id = ?", chat_id)
+        return row and row["session"]
+
+    def set(self, chat_id: str, session: str | None) -> None:
+        with self._database as db:
+            db.execute("UPDATE chats SET session = ? WHERE id = ?", [session, chat_id])
+
+
 class Agents:
     def __init__(self, database: Database, on_state: Callable[[str, str], None]) -> None:
         """`on_state` is called with an agent's ID and its new state."""
@@ -154,7 +169,9 @@ class Agents:
         self._remember_on(agent_id, True)
         self._reasons[agent_id] = reason
         settings = json.loads(row["settings"])
-        agent = KINDS[row["connection"]](row["name"], settings, lambda state: self._state_changed(agent_id, state))
+        agent = KINDS[row["connection"]](
+            row["name"], settings, lambda state: self._state_changed(agent_id, state), SavedSessions(self._database)
+        )
         running = self._running[agent_id] = Running(agent)
         running.task = asyncio.create_task(self._keep_connected(agent_id, running))
 

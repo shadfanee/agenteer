@@ -8,7 +8,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from agenteller.agents.agent import Agent, AgentLost, AgentProblem, Request
+from agenteller.agents.agent import Agent, AgentLost, AgentProblem, Notice, Request
 from agenteller.agents.registry import Agents
 from agenteller.chats.store import ChatStore, to_message
 from agenteller.messages import Cancel, Delete, HistoryRequest, Pin, Refused, Rename, Retry, UserMessage
@@ -201,6 +201,10 @@ class Chats:
     async def _write(self, agent: Agent, reply: Reply, request: Request) -> None:
         length = 0
         async for event in agent.reply(request):
+            if isinstance(event, Notice):
+                notice = {"type": "notice", "text": event.text, "conversation_id": reply.chat_id}
+                self._devices.send(reply.agent_id, notice)
+                continue
             piece = event.text
             length += len(piece)
             if length > LONGEST_REPLY:

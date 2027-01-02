@@ -4,7 +4,7 @@ import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 
 class AgentProblem(Exception):
@@ -44,15 +44,30 @@ class Text:
     text: str
 
 
-type Event = Text
+@dataclass(frozen=True)
+class Notice:
+    """Something to tell the user that isn't part of the reply."""
+
+    text: str
+
+
+type Event = Text | Notice
 """What can happen during a reply. Tool activity and approvals are added here once the app can show them."""
 
 
+class Sessions(Protocol):
+    """Which of the agent's own sessions belongs to a chat, for agents that remember chats themselves. Kept between runs."""
+
+    def get(self, chat_id: str) -> str | None: ...
+    def set(self, chat_id: str, session: str | None) -> None: ...
+
+
 class Agent(ABC):
-    def __init__(self, name: str, settings: dict, on_state: Callable[[str], None]) -> None:
+    def __init__(self, name: str, settings: dict, on_state: Callable[[str], None], sessions: Sessions | None = None) -> None:
         """`settings` is what this kind of agent needs to be reached, such as an address."""
         self.name = name
         self.settings = settings
+        self.sessions = sessions
         self.state = "offline"
         self._on_state = on_state
         self._lost: asyncio.Queue[str] = asyncio.Queue()

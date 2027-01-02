@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS chats (
     last_used TEXT NOT NULL,
     change INTEGER NOT NULL,
     is_deleted INTEGER NOT NULL DEFAULT 0,
-    is_pinned INTEGER NOT NULL DEFAULT 0
+    is_pinned INTEGER NOT NULL DEFAULT 0,
+    session TEXT
 ) STRICT;
 CREATE TABLE IF NOT EXISTS messages (
     position INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -102,6 +103,8 @@ class Database:
                 self.connection.execute("ALTER TABLE devices ADD COLUMN ip TEXT NOT NULL DEFAULT ''")
             if not self._has_column("chats", "is_pinned"):
                 self.connection.execute("ALTER TABLE chats ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
+            if not self._has_column("chats", "session"):
+                self.connection.execute("ALTER TABLE chats ADD COLUMN session TEXT")
             if not self._has_column("agents", "settings"):
                 self.connection.execute("ALTER TABLE agents ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'")
             # Passwords kept in the older form can't be used anymore and have to be set again.
