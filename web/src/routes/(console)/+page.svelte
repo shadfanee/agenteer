@@ -2,19 +2,22 @@
 	import Monitor from '@lucide/svelte/icons/monitor';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Smartphone from '@lucide/svelte/icons/smartphone';
+	import AddAgent from './agents/AddAgent.svelte';
 	import AgentStatus from '#lib/components/AgentStatus.svelte';
 	import LogList from '#lib/components/LogList.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Section from '#lib/components/Section.svelte';
 	import StatusDot from '#lib/components/StatusDot.svelte';
 	import { goto } from '$app/navigation';
-	import { buttonVariants } from '#lib/components/ui/button/index.js';
+	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { duration, timeAgo } from '#lib/format.js';
 	import { agents, devices, isComputer, logs } from '#lib/host.svelte.js';
 
 	const connected = $derived(devices.filter((device) => device.isOnline));
+
+	let isAddingAgent = $state(false);
 
 	/** Keeps the times on this page current. */
 	let now = $state(Date.now());
@@ -25,18 +28,22 @@
 </script>
 
 <PageHeader title="Dashboard" description="What's connected and what's happening right now.">
-	<!-- A device is added to one agent, so ask which. -->
-	<DropdownMenu.Root>
-		<DropdownMenu.Trigger class={buttonVariants()} disabled={agents.length === 0}><Plus />Add a device</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="end" class="w-52">
-			<DropdownMenu.Group>
-				<DropdownMenu.GroupHeading>To which agent?</DropdownMenu.GroupHeading>
-				{#each agents as agent (agent.id)}
-					<DropdownMenu.Item onSelect={() => goto(`/agents/${agent.id}/devices/?add`)}>{agent.name}</DropdownMenu.Item>
-				{/each}
-			</DropdownMenu.Group>
-		</DropdownMenu.Content>
-	</DropdownMenu.Root>
+	<!-- The darker button is the one to start with. -->
+	<div class="flex flex-wrap gap-2">
+		<Button variant={agents.length ? 'outline' : 'default'} onclick={() => (isAddingAgent = true)}><Plus />Add agent</Button>
+		<!-- A device is added to one agent, so ask which. -->
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger class={buttonVariants({ variant: agents.length ? 'default' : 'outline' })} disabled={agents.length === 0}><Plus />Add device</DropdownMenu.Trigger>
+			<DropdownMenu.Content align="end" class="w-52">
+				<DropdownMenu.Group>
+					<DropdownMenu.GroupHeading>To which agent?</DropdownMenu.GroupHeading>
+					{#each agents as agent (agent.id)}
+						<DropdownMenu.Item onSelect={() => goto(`/agents/${agent.id}/devices/?add`)}>{agent.name}</DropdownMenu.Item>
+					{/each}
+				</DropdownMenu.Group>
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
+	</div>
 </PageHeader>
 
 <Section title="Connected devices" link={{ title: `All devices (${devices.length})`, path: '/security/' }}>
@@ -97,3 +104,5 @@
 <Section title="Recent logs" link={{ title: 'All logs', path: '/logs/' }}>
 	<LogList entries={logs} showsAgent />
 </Section>
+
+<AddAgent bind:open={isAddingAgent} />

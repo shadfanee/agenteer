@@ -32,7 +32,7 @@ def folder() -> Path:
 
 
 def data_folder() -> Path:
-    """Where the install script puts the connector, and the connector puts adapters. Can be deleted as a whole."""
+    """Where the install script puts the connector. Can be deleted as a whole."""
     if sys.platform == "win32":
         return Path(os.environ["LOCALAPPDATA"]) / "agenteller-connector"
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "agenteller-connector"

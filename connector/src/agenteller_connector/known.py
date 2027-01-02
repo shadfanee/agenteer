@@ -8,11 +8,10 @@ import json
 import os
 import re
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from agenteller_connector import storage
-from agenteller_connector.adapters import ADAPTERS
 
 FOLDERS = ("~/.local/bin", "~/.npm-global/bin", "~/.bun/bin", "~/.cargo/bin", "/opt/homebrew/bin", "/usr/local/bin")
 """Where programs often are, because one that starts with the computer finds fewer than a terminal does."""
@@ -23,38 +22,22 @@ class Known:
     id: str
     name: str
     command: tuple[str, ...]
-    """Starts it so that it speaks the Agent Client Protocol."""
-    program: str = ""
-    """What the user installed. If it's not there, the agent isn't offered at all."""
-    install: str = ""
-    """Gets what the command needs, if that's something else than the program."""
-    path_variable: str = ""
-    """Tells the command where the program is, so that it uses the user's own one."""
+    """Starts it so that it speaks its language. It's only offered if its program is on this computer."""
+    language: str = "acp"
+    """One that Agenteller speaks: `acp` for the Agent Client Protocol, or `claude` for Claude Code's own."""
+    resume: str = ""
+    """The option that continues an earlier session, if each one is opened as a process of its own."""
     asking_mode: str = ""
     """Its mode in which it always asks before it changes something, for an agent that may start in another one."""
 
 
-@dataclass(frozen=True)
-class Found:
-    """An agent on this computer, and why it can't be opened yet, if so."""
-
-    id: str
-    name: str
-    command: tuple[str, ...]
-    problem: str = ""
-    install: str = ""
-    can_set_up: bool = False
-    """Whether the connector can solve the problem by itself."""
-    asking_mode: str = ""
-    variables: dict[str, str] = field(default_factory=dict)
-
-
+CLAUDE = (
+    "claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", "default",
+)  # fmt: skip
+"""Claude Code in its own language, which Agenteller speaks too. In this mode it asks before it changes something."""
 AGENTS = (
-    Known(
-        "claude", "Claude Code", ("claude-agent-acp",), "claude",
-        "npm install -g --omit=optional @agentclientprotocol/claude-agent-acp", "CLAUDE_CODE_EXECUTABLE", "default",
-    ),
-    Known("codex", "Codex", ("codex-acp",), "codex", "npm install -g @agentclientprotocol/codex-acp"),
+    Known("claude", "Claude Code", CLAUDE, "claude", resume="--resume"),
     Known("gemini", "Gemini CLI", ("gemini", "--acp"), asking_mode="default"),
     Known("hermes", "Hermes", ("hermes", "acp")),
     Known("openclaw", "OpenClaw", ("openclaw", "acp")),
@@ -69,26 +52,13 @@ def search_path() -> str:
     return os.pathsep.join(dict.fromkeys(folder for folder in folders if folder))
 
 
-def find_all() -> list[Found]:
-    """Only looks whether the files are there, and runs nothing."""
-    found = {}
-    for agent in (*AGENTS, *_own()):
-        program = _where(agent.program or agent.command[0])
-        adapter = ADAPTERS.get(agent.id) if agent in AGENTS else None
-        command = _where(agent.command[0])
-        if not command and adapter and adapter.file.is_file():
-            command = str(adapter.file)
-        if not program:
-            continue
-        if command:
-            variables = {agent.path_variable: program} if agent.path_variable else {}
-            whole = (command, *agent.command[1:])
-            found[agent.id] = Found(agent.id, agent.name, whole, asking_mode=agent.asking_mode, variables=variables)
-        else:
-            problem = f"{agent.name} needs its adapter, {agent.command[0]}."
-            can_set_up = bool(adapter and adapter.is_available)
-            found[agent.id] = Found(agent.id, agent.name, agent.command, problem, agent.install, can_set_up)
-    return list(found.values())
+def find_all() -> list[Known]:
+    """Those on this computer, with the whole path of their program. Only looks whether the files are there, and runs nothing."""
+    return [
+        replace(agent, command=(program, *agent.command[1:]))
+        for agent in (*AGENTS, *_own())
+        if (program := _where(agent.command[0]))
+    ]
 
 
 def _where(program: str) -> str | None:
@@ -106,8 +76,6 @@ def add_own(name: str, command: list[str]) -> str:
         _read(agent_id, {"name": name, "command": command})
     except ValueError as error:
         raise storage.Unusable(f"That doesn't work: {error}.") from error
-    if any(agent.id == agent_id for agent in AGENTS):
-        raise storage.Unusable(f"{name} is already known. Choose another name.")
     if not _where(command[0]):
         raise storage.Unusable(f"There is no program {command[0]} on this computer.")
     _own()  # so that a broken file isn't overwritten
@@ -156,4 +124,6 @@ def _read(agent_id: str, agent: dict) -> Known:
         raise ValueError(f"the name of “{agent_id}” must have 1 to 60 characters")
     if not isinstance(command, list) or not command or not all(isinstance(part, str) and part for part in command):
         raise ValueError(f'the command of “{agent_id}” must be a list, such as ["atlas", "--acp"]')
+    if any(agent.id == agent_id for agent in AGENTS):
+        raise ValueError(f"“{agent_id}” is already known")
     return Known(agent_id, name, tuple(command))

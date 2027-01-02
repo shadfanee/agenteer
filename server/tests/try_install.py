@@ -51,11 +51,9 @@ async def work(folder: Path) -> None:
     (folder / "agent.py").write_text(AGENT, encoding="utf-8")
     ProgramAgent.IDLE_TIME = 2
     async with served(host):
-        code = new_code(host)
-        line = installer.lines(host, f"localhost:{host.device_port}", code)["windows" if IS_WINDOWS else "unix"]
         began = time.monotonic()
         try:
-            assert "Done." in await paste(line)
+            assert "Done." in await paste(installer_line(host))
             computer = host.database.one("SELECT id FROM computers")["id"]
             link = await until(lambda: host.computers.link(computer))
             print(f"Connected {time.monotonic() - began:.0f} s after pasting. {await connector('status')}")
@@ -84,12 +82,37 @@ async def work(folder: Path) -> None:
                 await until(lambda: host.computers.link(computer) not in (None, link))
             print("Stopped, started and restarted")
             await connector("remove", "Echo")
+
+            await host.computers.remove(computer)
+            await until(is_all_gone)
+            print("Removed in Agenteller, and everything is gone from this computer")
+
+            assert "Done." in await paste(installer_line(host))
+            computer = host.database.one("SELECT id FROM computers")["id"]
+            await until(lambda: host.computers.link(computer))
+            await connector("stop")
+            await until(lambda: not host.computers.link(computer))
+            await host.computers.remove(computer)
+            assert not is_all_gone()
+            await connector("start")
+            await until(is_all_gone)
+            print("Removed while it was off, and everything is gone once it's back")
+
+            assert "Done." in await paste(installer_line(host))
         finally:
-            print(await connector("uninstall"))
-        known = storage.data_folder(), Path.home() / ".local/bin/agenteller-connector", storage.file()
-        await until(lambda: not any(os.path.lexists(file) for file in known))
-        assert not service.is_running()
-        print("Everything is gone again")
+            if storage.data_folder().exists():
+                print(await connector("uninstall"))
+        await until(is_all_gone)
+        print("Uninstalled by hand, and everything is gone again")
+
+
+def installer_line(host: Host) -> str:
+    return installer.lines(host, f"localhost:{host.device_port}", new_code(host))["windows" if IS_WINDOWS else "unix"]
+
+
+def is_all_gone() -> bool:
+    files = storage.data_folder(), storage.folder(), Path.home() / ".local/bin/agenteller-connector"
+    return not any(os.path.lexists(file) for file in files) and not service.is_running()
 
 
 if storage.data_folder().exists() or storage.file().exists():

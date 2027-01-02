@@ -6,7 +6,8 @@ Version 1. A connector runs on the computer an agent is on. It opens the agent a
 server  ⇄  encrypted WebSocket  ⇄  connector  ⇄  stdin and stdout  ⇄  agent
 ```
 
-The agent speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). The connector doesn't look into its messages.
+The agent speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). Only Claude Code
+speaks its own language instead, and has a process for each chat. The connector doesn't look into the messages.
 
 ## Linking a computer
 
@@ -49,12 +50,12 @@ whoever answers there. The limits for strangers are the same as for devices, and
 
 | From | Message | Meaning |
 | --- | --- | --- |
-| Connector | `agents`: `agents` | The agents on the computer have changed. Each has an `id` and a `name`, and if it can't be opened yet, a `problem` and maybe a `command` that solves it. `can_set_up` says whether the connector can solve it by itself, and `is_setting_up` whether it's doing so. |
-| Server | `set_up`: `agent` | Download what the agent with this `id` needs. The connector decides what that is, and checks it. An `agents` message follows when it's done or has failed. |
+| Connector | `agents`: `agents` | The agents on the computer have changed. Each has an `id`, a `name` and a `language`: `acp`, or `claude` for Claude Code's own. |
 | Server | `addresses`: `addresses` | Where the server can be found from now on. |
-| Server | `open`: `channel`, `agent`, `folder` | Open the agent with this `id`. The server makes the channel's number, and never uses one twice. |
+| Server | `removed` | The user removed this computer. The connector uninstalls itself. It does the same if a login without a code fails, because then the computer was removed while it was away. |
+| Server | `open`: `channel`, `agent`, `folder`, `session` | Open the agent with this `id`. `session` is only sent to continue an earlier session of Claude Code, and has to be a UUID. The server makes the channel's number, and never uses one twice. |
 | Connector | `opened`: `channel`, `folder`, `asking_mode` | It's open. `asking_mode` is the ACP mode in which it asks before it changes something, or empty. The server switches every session to it. |
-| Both | `message`: `channel`, `text`, `more` | One ACP message. A long one is sent in parts of up to 200,000 characters, and `more` is `true` for all but the last. |
+| Both | `message`: `channel`, `text`, `more` | One message from or to the agent. A long one is sent in parts of up to 200,000 characters, and `more` is `true` for all but the last. |
 | Server | `close`: `channel` | End the agent and everything it started. |
 | Connector | `closed`: `channel`, `reason` | It ended or couldn't be opened. The reason is for the user. |
 

@@ -63,11 +63,15 @@ Ollama didn't answer in time, a firewall on the computer is probably blocking po
 The connector is a small program that runs next to your agents. It calls Agenteller and opens an agent when you chat with it,
 so that computer needs no open port. It can be the computer Agenteller runs on or another one, with Linux, a Mac or Windows 11.
 
-1. In the console, select **Add agent**, then **Agent on a computer**. Say where the agent is, and copy the line it shows.
+1. In the console, select **Add agent**, then **Agent on your computer**. Say where the agent is, and copy the line it shows.
 2. Paste the line into a terminal on that computer, or into PowerShell on Windows. It installs the connector, links the
    computer, and keeps the connector running in the background, also after a restart.
-3. Back in the console, choose the agent and a folder for it to work in. Claude Code also needs an adapter: select
-   **Set up**, and the connector downloads it. For Codex, the console shows a command to run, which needs Node.
+3. Back in the console, choose the agent and a folder for it to work in.
+
+Your agent has to support the [Agent Client Protocol](https://agentclientprotocol.com) (ACP). Claude Code is the one exception:
+Agenteller speaks its own language. Besides Claude Code, the connector finds Gemini CLI, Hermes, OpenClaw and OpenCode by itself.
+Hermes needs its optional `acp` part, and OpenClaw's gateway has to be running. So far, only Claude Code was tried with a real
+account. Codex doesn't support ACP, so it can't be used yet.
 
 One connector is enough for all agents on a computer, and they can work at the same time.
 
@@ -99,9 +103,9 @@ puts everything into one folder, `~/.local/share/agenteller-connector` or `%LOCA
 - the connector, from your own server
 - its own Python, from the makers of [uv](https://docs.astral.sh/uv/), and the connector's packages from PyPI, all checked
   against known checksums
-- adapters, from their makers and only the exact version that the connector knows
 
-`agenteller-connector uninstall` removes all of it. To install the connector by yourself instead, run
+Removing the computer in the console uninstalls all of it. If the computer is off, that happens when it connects the next time.
+`agenteller-connector uninstall` does the same from there. To install the connector by yourself instead, run
 `uv tool install ./connector` in this repository's folder, and then `agenteller-connector link` with the code at the end of
 the line.
 

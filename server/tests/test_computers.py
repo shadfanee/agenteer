@@ -1,30 +1,29 @@
 """The real connector and the real server, over a real connection, with a small agent at the end."""
 
 import asyncio
-import hashlib
-import io
 import json
 import os
 import socket
 import subprocess
 import sys
-import tarfile
 import time
 from contextlib import asynccontextmanager
 
 import pytest
 import uvicorn
-from agenteller_connector import adapters, connection, known, storage
+from agenteller_connector import connection, known, storage
 from agenteller_connector.commands import read_code
 from agenteller_connector.connection import NotLinked, Session, WrongServer, open_socket, stay_connected
 from agenteller_connector.program import CantOpen, choose_folder
 from device import Key
+from fastapi import HTTPException
 
 from agenteller.access import computers
 from agenteller.agents import registry
 from agenteller.agents.agent import AgentProblem, Request
 from agenteller.agents.program import ProgramAgent
 from agenteller.commands import DeviceServer
+from agenteller.console import NewProgram, _offered
 from agenteller.server import create_device_app
 
 AGENT = '''
@@ -289,42 +288,15 @@ def test_no_empty_list_is_left_behind():
     assert not known.own_file().exists()
 
 
-def test_a_missing_adapter_is_downloaded_and_checked(host, tmp_path, monkeypatch):
-    content = f"#!{sys.executable}\n{AGENT}".encode()
-    with tarfile.open(tmp_path / "adapter.tar.gz", "w:gz") as archive:
-        for name, data in {"thing-acp.exe" if on_windows else "thing-acp": content, "other": b"not wanted"}.items():
-            entry = tarfile.TarInfo(name)
-            entry.size = len(data)
-            archive.addfile(entry, io.BytesIO(data))
-    right = hashlib.sha256((tmp_path / "adapter.tar.gz").read_bytes()).hexdigest()
-
-    def offer_checksum(checksum):
-        kinds = {adapters.this_computer(): ("adapter.tar.gz", checksum)}
-        adapter = adapters.Adapter("thing-acp", "1", tmp_path.as_uri() + "/", kinds)
-        monkeypatch.setattr(adapters, "ADAPTERS", {"thing": adapter})
-        monkeypatch.setattr(known, "ADAPTERS", adapters.ADAPTERS)
-        return adapter.file
-
-    monkeypatch.setattr(known, "AGENTS", (known.Known("thing", "Thing", ("thing-acp",), sys.executable),))
-    offer()
-
+def test_the_console_learns_which_language_an_agent_speaks(host):
     async def work():
         async with served(host), connected(host) as computer:
-            link = host.computers.link(computer)
-            assert link.programs[0].can_set_up and "needs its adapter" in link.programs[0].problem
-            await link.set_up("thing")
-            await until(lambda: "wasn't the expected file" in link.programs[0].problem)
-            assert not file.exists() and not list(file.parent.parent.iterdir())
-            offer_checksum(right)
-            await link.set_up("thing")
-            await until(lambda: not link.programs[0].problem)
-            assert file.exists() and [other.name for other in file.parent.iterdir()] == [file.name]
-            if not on_windows:  # where a script can't be opened like a program
-                settings = {"computer": computer, "program": "thing", "folder": os.environ["HOME"]}
-                agent = host.agents.add("Thing", "program", settings)
-                await until(lambda: host.agents.state(agent) == "ready")
+            new = NewProgram(computer=computer, program="echo", folder="/x")
+            assert _offered(host, new)["language"] == "acp"
+            host.computers.link(computer).programs[0].language = "from-the-future"
+            with pytest.raises(HTTPException, match="has to be updated"):
+                _offered(host, new)
 
-    file = offer_checksum("0" * 64)
     asyncio.run(work())
 
 

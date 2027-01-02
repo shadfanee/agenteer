@@ -37,7 +37,7 @@ jobs:
         working-directory: connector
       - run: uv export --quiet --locked --no-dev --no-emit-project -o dist/requirements.txt
         working-directory: connector
-      - run: uv run --locked pytest -q tests/test_computers.py tests/test_installer.py
+      - run: uv run --locked pytest -q tests/test_computers.py tests/test_claude.py tests/test_installer.py
         working-directory: server
       - name: Paste the line for real
         if: always()

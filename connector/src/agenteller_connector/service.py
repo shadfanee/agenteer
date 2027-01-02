@@ -47,10 +47,14 @@ def start() -> None:
         raise Unusable("It can't run in the background on this system yet. Use: agenteller-connector run")
 
 
-def stop() -> bool:
-    """Also keeps it from starting with the computer. Returns whether it was set up."""
+def stop(from_inside: bool = False) -> bool:
+    """Also keeps it from starting with the computer. Returns whether it was set up.
+
+    `from_inside` is for the process that runs in the background, which ends by itself after this.
+    """
     if sys.platform == "win32":
-        _stop_windows()
+        if not from_inside:
+            _stop_windows()
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, START_KEY, 0, winreg.KEY_SET_VALUE) as key:
                 winreg.DeleteValue(key, NAME)
@@ -61,10 +65,14 @@ def stop() -> bool:
     if not file.exists():
         return False
     if sys.platform == "linux":
-        _systemctl("disable", "--now", NAME)
+        _systemctl("disable", *([] if from_inside else ["--now"]), NAME)
         file.unlink()
         _systemctl("daemon-reload")
     else:
+        if from_inside:
+            file.unlink()
+            _run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], may_fail=True)
+            return True
         _stop_mac()
         file.unlink()
     return True

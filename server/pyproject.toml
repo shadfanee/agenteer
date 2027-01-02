@@ -10,7 +10,6 @@ agenteller = "agenteller.commands:main"
 
 [dependency-groups]
 dev = [
-    "certifi>=2026.11.20",
     "pytest",
 ]
 

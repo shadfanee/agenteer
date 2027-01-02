@@ -1,4 +1,4 @@
-"""An agent that a connector opens on its own computer, such as Claude Code. See computers.py.
+"""An agent that a connector opens on its own computer, such as Gemini CLI. See computers.py.
 
 It's only open while it's needed, because it can take a lot of memory. Then it's asleep, and the next message opens it again.
 """

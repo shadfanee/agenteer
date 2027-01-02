@@ -58,7 +58,3 @@ def test_the_console_makes_the_lines(client, host, tmp_path):
     assert "https://home.example.net:8443/_connector/install.ps1" in made["elsewhere"]["windows"]
     (tmp_path / "requirements.txt").unlink()
     assert client.post("/api/computers/codes").json()["here"] is None
-
-
-def test_only_what_can_be_set_up_is(client):
-    assert client.post("/api/computers/x/programs/claude/setup").status_code == 409

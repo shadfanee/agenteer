@@ -10,8 +10,7 @@ from pydantic import BaseModel, StringConstraints, ValidationError
 from agenteller import installer
 from agenteller.access import computers, devices, invites, password
 from agenteller.agents.agent import AgentProblem
-from agenteller.agents.registry import LARGEST_PHOTO, NameTaken
-from agenteller.agents.rpc import PipeClosed
+from agenteller.agents.registry import LANGUAGES, LARGEST_PHOTO, NameTaken
 from agenteller.agents.web_address import ModelServer, WebAddressAgent, WebAddressSettings, origin
 from agenteller.database import LogKind
 from agenteller.signin import signed_in_only
@@ -284,25 +283,13 @@ def create_console(host: "Host") -> APIRouter:
             "elsewhere": installer.lines(host, other[0], code) if other else None,
         }
 
-    @api.post("/computers/{computer_id}/programs/{program_id}/setup", status_code=202)
-    async def set_up_program(computer_id: str, program_id: str) -> None:
-        link = host.computers.link(computer_id)
-        program = link and next((program for program in link.programs if program.id == program_id), None)
-        if not program or not program.can_set_up:
-            raise HTTPException(409, "This can't be set up from here.")
-        try:
-            await link.set_up(program_id)
-        except PipeClosed as closed:
-            raise HTTPException(409, str(closed)) from None
-        host.database.log(f"Setting up {program.name} on {link.name}", None, "device", "Its adapter is downloaded there.")
-
     @api.delete("/computers/{computer_id}", status_code=204)
     async def remove_computer(computer_id: str) -> None:
         computer = host.database.one("SELECT * FROM computers WHERE id = ?", computer_id)
         if not computer:
             raise HTTPException(404, "There is no such computer.")
         await host.computers.remove(computer_id)
-        detail = "It can't connect until it's linked again. Agents on it can't be reached."
+        detail = "Its connector uninstalls itself, or does so when it connects the next time. Agents on it can't be reached."
         host.database.log(f"The computer {computer['name']} was removed", None, "security", detail)
 
     @api.delete("/devices/{device_id}", status_code=204)
@@ -347,9 +334,9 @@ def _offered(host: "Host", new: NewProgram | None) -> dict:
     program = next((program for program in link.programs if program.id == new.program), None)
     if not program:
         raise HTTPException(422, f"{link.name} doesn't have that agent.")
-    if program.problem:
-        raise HTTPException(422, program.problem)
-    return {"computer": new.computer, "program": new.program, "folder": new.folder}
+    if program.language not in LANGUAGES:
+        raise HTTPException(422, f"Agenteller has to be updated before it can talk to {program.name}.")
+    return {"computer": new.computer, "program": new.program, "folder": new.folder, "language": program.language}
 
 
 def _computer(host: "Host", row) -> dict:

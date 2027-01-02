@@ -1,4 +1,4 @@
-"""Any agent that speaks the Agent Client Protocol (https://agentclientprotocol.com), such as Claude Code or Gemini CLI.
+"""Any agent that speaks the Agent Client Protocol (https://agentclientprotocol.com), such as Gemini CLI.
 
 Each chat is a session of the agent, which remembers what was said and can use its own tools. Agenteller gives it no access
 to files or a terminal, and refuses when it asks for permission, because the app can't show that to the user yet.
@@ -13,6 +13,7 @@ from importlib.metadata import version
 
 from agenteller.agents.agent import Agent, AgentProblem, Event, Notice, Request, Text
 from agenteller.agents.rpc import METHOD_NOT_FOUND, Pipe, PipeClosed, Rpc, RpcError
+from agenteller.agents.words import as_dict, prompt_for, shortened
 
 PROTOCOL = 1
 LOGIN_NEEDED = -32000
@@ -20,7 +21,6 @@ START_TIME = 60  # seconds, because some agents load a lot first
 OPEN_TIME = 120  # seconds, because a long chat can be sent again in full when it's loaded
 STOP_TIME = 15  # seconds an agent has to stop a reply before the chat can go on
 MOST_OPEN = 5  # chats that are kept open in the agent, if it can open closed ones again
-LONGEST_SAID = 300  # characters of the agent's own words in a problem
 log = logging.getLogger(__name__)
 
 
@@ -59,8 +59,8 @@ class AcpAgent(Agent):
         answer = await self._ask("initialize", hello, START_TIME)
         if answer.get("protocolVersion") != PROTOCOL:
             raise AgentProblem("It uses another version of the Agent Client Protocol than Agenteller.")
-        abilities = _dict(answer.get("agentCapabilities"))
-        sessions = _dict(abilities.get("sessionCapabilities"))
+        abilities = as_dict(answer.get("agentCapabilities"))
+        sessions = as_dict(abilities.get("sessionCapabilities"))
         self._can_load = abilities.get("loadSession") is True
         self._can = {name for name in ("resume", "close", "delete") if sessions.get(name) is not None}
 
@@ -93,7 +93,7 @@ class AcpAgent(Agent):
             if not old.prompt.done():
                 raise AgentProblem(f"{self.name} is still busy with the reply you stopped. Try again in a moment.")
         reply = self._replies[session] = Reply()
-        prompt = [{"type": "text", "text": _prompt(request, is_new)}]
+        prompt = [{"type": "text", "text": prompt_for(request, is_new)}]
         reply.prompt = self._in_background(self._rpc.request("session/prompt", {"sessionId": session, "prompt": prompt}))
         reply.prompt.add_done_callback(lambda task: self._prompt_ended(session, reply))
         try:
@@ -116,7 +116,7 @@ class AcpAgent(Agent):
         """The text, with an empty line where the agent did something else in between."""
         message_id, has_text, is_apart = None, False, False
         while (update := await reply.updates.get()) is not None:
-            kind, content = update.get("sessionUpdate"), _dict(update.get("content"))
+            kind, content = update.get("sessionUpdate"), as_dict(update.get("content"))
             if kind == "permission":
                 yield Notice(
                     f"{self.name} asked for permission: {update['title']}. The app can't approve anything yet, so it was refused."
@@ -222,7 +222,7 @@ class AcpAgent(Agent):
     def _on_notification(self, method: str, params: dict) -> None:
         reply = self._replies.get(params.get("sessionId")) if method == "session/update" else None
         if reply and not reply.is_stopped:
-            reply.updates.put_nowait(_dict(params.get("update")))
+            reply.updates.put_nowait(as_dict(params.get("update")))
 
     def _on_request(self, method: str, params: dict) -> dict:
         if method != "session/request_permission":
@@ -232,12 +232,12 @@ class AcpAgent(Agent):
             return {"outcome": {"outcome": "cancelled"}}
         if not reply.was_refused:  # said once for each reply, because an agent may try many times
             reply.was_refused = True
-            title = _dict(params.get("toolCall")).get("title")
-            title = _shortened(title) if isinstance(title, str) and title.strip() else "something it didn't describe"
+            title = as_dict(params.get("toolCall")).get("title")
+            title = shortened(title) if isinstance(title, str) and title.strip() else "something it didn't describe"
             reply.updates.put_nowait({"sessionUpdate": "permission", "title": title})
         options = params.get("options") if isinstance(params.get("options"), list) else []
         for option in options:
-            if _dict(option).get("kind") == "reject_once":
+            if as_dict(option).get("kind") == "reject_once":
                 return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
         return {"outcome": {"outcome": "cancelled"}}
 
@@ -257,7 +257,7 @@ class AcpAgent(Agent):
         except RpcError as error:
             if error.code == LOGIN_NEEDED:
                 raise AgentProblem(f"{self.name} isn't signed in. Sign in to it on its own computer first.") from error
-            said = _shortened(str(error))
+            said = shortened(str(error))
             raise AgentProblem(f"{self.name} reported a problem: {said}" if said else f"{self.name} reported a problem.") from error
 
     def _in_background(self, work) -> asyncio.Task:
@@ -266,22 +266,3 @@ class AcpAgent(Agent):
         self._background.add(task)
         task.add_done_callback(self._background.discard)
         return task
-
-
-def _prompt(request: Request, is_new: bool) -> str:
-    """The message, with what the agent doesn't know yet."""
-    if is_new and request.history:
-        said = "\n\n".join(f"{'User' if turn.sender == 'user' else 'You'}: {turn.text}" for turn in request.history)
-        return f"This chat began earlier. What was said until now:\n\n{said}\n\n---\n\nMy new message:\n\n{request.text}"
-    if request.is_retry and not is_new:
-        return f"Please answer this message again. Your new answer replaces the last one:\n\n{request.text}"
-    return request.text
-
-
-def _dict(value) -> dict:
-    return value if isinstance(value, dict) else {}
-
-
-def _shortened(text: str) -> str:
-    text = " ".join(text.split())
-    return text if len(text) <= LONGEST_SAID else text[:LONGEST_SAID] + "…"

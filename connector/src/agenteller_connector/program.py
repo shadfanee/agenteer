@@ -8,11 +8,12 @@ import os
 import signal
 import subprocess
 import sys
+import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from agenteller_connector.known import Found, search_path
+from agenteller_connector.known import Known, search_path
 
 if sys.platform == "win32":
     from agenteller_connector.windows import Job
@@ -28,7 +29,7 @@ class CantOpen(Exception):
     """The text is for the user."""
 
 
-def choose_folder(agent: Found, folder: str) -> Path:
+def choose_folder(agent: Known, folder: str) -> Path:
     """Has to be there already, because the connector never makes one."""
     if not folder:
         raise CantOpen(f"{agent.name} has no folder to work in yet. Choose one in Agenteller, under Connection.")
@@ -41,7 +42,7 @@ def choose_folder(agent: Found, folder: str) -> Path:
 
 
 class Program:
-    def __init__(self, agent: Found, process: asyncio.subprocess.Process) -> None:
+    def __init__(self, agent: Known, process: asyncio.subprocess.Process) -> None:
         self._agent, self._process = agent, process
         self._job = Job(process.pid) if sys.platform == "win32" else None
         self._said: deque[str] = deque(maxlen=20)
@@ -49,11 +50,18 @@ class Program:
         self._ending = asyncio.create_task(self._clear_up())
 
     @classmethod
-    async def open(cls, agent: Found, folder: Path) -> "Program":
+    async def open(cls, agent: Known, folder: Path, session: str = "") -> "Program":
+        """`session` is an earlier one of the agent's own, if it can continue those."""
+        command = agent.command
+        if session and agent.resume:
+            try:
+                command = (*command, agent.resume, str(uuid.UUID(session)))  # so that it can't be another option
+            except ValueError as error:
+                raise CantOpen(f"{agent.name} has no such chat.") from error
         pipe = asyncio.subprocess.PIPE
         try:
             process = await asyncio.create_subprocess_exec(
-                *agent.command, cwd=folder, env={**os.environ, **TEXT, "PATH": search_path(), **agent.variables},
+                *command, cwd=folder, env={**os.environ, **TEXT, "PATH": search_path()},
                 stdin=pipe, stdout=pipe, stderr=pipe, limit=LARGEST_LINE,
                 start_new_session=True,  # so that everything it starts can be ended with it
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,

@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from agenteller.agents.agent import Agent, AgentProblem
+from agenteller.agents.claude import ClaudeAgent
 from agenteller.agents.pretend import PretendAgent
 from agenteller.agents.program import ProgramAgent
 from agenteller.agents.web_address import WebAddressAgent
@@ -18,6 +19,8 @@ from agenteller.computers import Computers
 from agenteller.database import Database
 
 KINDS: dict[str, type[Agent]] = {"pretend": PretendAgent, "address": WebAddressAgent}
+LANGUAGES: dict[str, type[Agent]] = {"acp": ProgramAgent, "claude": ClaudeAgent}
+"""How to talk to an agent on a computer. Its connector says which of these the agent speaks."""
 LARGEST_PHOTO = 300_000  # bytes
 PAUSES = (1, 2, 4, 8, 16, 30)  # seconds before each new try to reach an agent. The last one repeats.
 STEADY = 60  # seconds a connection has to last before the pauses start over
@@ -176,7 +179,10 @@ class Agents:
         settings = json.loads(row["settings"])
         details = row["name"], settings, lambda state: self._state_changed(agent_id, state), SavedSessions(self._database)
         kind = row["connection"]
-        agent = ProgramAgent(self.computers, *details) if kind == "program" else KINDS[kind](*details)
+        if kind == "program":
+            agent = LANGUAGES[settings.get("language", "acp")](self.computers, *details)
+        else:
+            agent = KINDS[kind](*details)
         running = self._running[agent_id] = Running(agent)
         running.task = asyncio.create_task(self._keep_connected(agent_id, running))
 

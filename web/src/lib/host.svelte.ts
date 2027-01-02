@@ -39,13 +39,6 @@ export interface Computer {
 	programs: {
 		id: string;
 		name: string;
-		/** Why it can't be opened yet. Empty if it can. */
-		problem: string;
-		/** What to type on that computer to solve the problem. Can be empty. */
-		command: string;
-		/** Whether the connector can solve the problem by itself. */
-		can_set_up: boolean;
-		is_setting_up: boolean;
 	}[];
 }
 
@@ -111,7 +104,7 @@ export interface LogPage {
 	perPage: number;
 }
 
-export const connectionTitles: Record<Connection, string> = { pretend: 'Pretend agent', address: 'Web address', program: 'On a computer' };
+export const connectionTitles: Record<Connection, string> = { pretend: 'Pretend agent', address: 'Web address', program: 'On your computer' };
 
 export const agents = $state<Agent[]>([]);
 export const computers = $state<Computer[]>([]);
@@ -230,9 +223,6 @@ export const setPhoto = (id: string, photo: Blob) => send('PUT', `/agents/${id}/
 export const removePhoto = (id: string) => send('DELETE', `/agents/${id}/photo`);
 export const setPassword = (id: string, password: string) => send('PUT', `/agents/${id}/password`, { password });
 export const turnOffPassword = (id: string) => send('DELETE', `/agents/${id}/password`);
-/** Has a computer download what an agent on it needs. */
-export const setUpProgram = (computerId: string, programId: string) =>
-	send('POST', `/computers/${computerId}/programs/${programId}/setup`);
 export const removeComputer = (id: string) => send('DELETE', `/computers/${id}`);
 export const removeDevice = (id: string) => send('DELETE', `/devices/${id}`);
 export const setAddress = (address: string) => send('PUT', '/server/address', { address });

@@ -38,13 +38,8 @@ class Program(BaseModel):
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
     name: str = Field(min_length=1, max_length=60)
-    problem: str = Field(default="", max_length=300)
-    """Why it can't be opened yet. Empty if it can."""
-    command: str = Field(default="", max_length=300)
-    """What to type on that computer to solve the problem."""
-    can_set_up: bool = False
-    """Whether the connector can solve it by itself."""
-    is_setting_up: bool = False
+    language: str = Field(default="acp", max_length=40)
+    """One of `LANGUAGES` in agents/registry.py, or one that only a newer Agenteller speaks."""
 
 
 class Programs(BaseModel):
@@ -233,15 +228,11 @@ class Link:
                 reason = message.get("reason")
                 channel.end(reason[:300] if isinstance(reason, str) and reason else "It stopped by itself.")
 
-    async def set_up(self, program: str) -> None:
-        """Has the connector download what the agent needs. It says so once that's done."""
-        await self.send({"type": "set_up", "agent": program})
-
-    async def open(self, program: str, folder: str) -> Channel:
+    async def open(self, program: str, folder: str, session: str | None = None) -> Channel:
         self._last_channel += 1
         channel = self._channels[self._last_channel] = Channel(self, self._last_channel)
         try:
-            await self.send({"type": "open", "channel": channel.number, "agent": program, "folder": folder})
+            await self.send({"type": "open", "channel": channel.number, "agent": program, "folder": folder} | ({"session": session} if session else {}))
             async with asyncio.timeout(OPEN_TIME):
                 await channel.opened
         except PipeClosed as closed:
@@ -288,6 +279,8 @@ class Computers:
     async def remove(self, computer_id: str) -> None:
         known.remove(self._database, computer_id)
         if link := self._links.get(computer_id):
+            with contextlib.suppress(PipeClosed):
+                await link.send({"type": "removed"})  # or it finds out when it connects the next time
             await link.close()
 
     async def tell(self, message: dict) -> None:
@@ -295,10 +288,10 @@ class Computers:
             with contextlib.suppress(PipeClosed):
                 await link.send(message)
 
-    async def open(self, computer_id: str, program: str, folder: str) -> Pipe:
-        """Opens an agent there. Raises `AgentProblem`."""
+    async def open(self, computer_id: str, program: str, folder: str, session: str | None = None) -> Pipe:
+        """Opens an agent there, with an earlier session of its own if it has one. Raises `AgentProblem`."""
         if link := self._links.get(computer_id):
-            return await link.open(program, folder)
+            return await link.open(program, folder, session)
         row = self._database.one("SELECT name FROM computers WHERE id = ?", computer_id)
         if not row:
             raise AgentProblem("Its computer was removed from Agenteller.")

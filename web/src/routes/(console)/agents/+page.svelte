@@ -77,7 +77,8 @@
 		<AlertDialog.Header>
 			<AlertDialog.Title>Remove {removing?.name}?</AlertDialog.Title>
 			<AlertDialog.Description>
-				Agents on it stop working, and it can't connect until it's linked again. Chats are kept.
+				The connector uninstalls itself from it{removing?.isOnline ? '' : ' the next time it connects'}. Your agents there, such as Claude
+				Code, and your projects aren't touched. In Agenteller, its agents stop working, and their chats are kept.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>

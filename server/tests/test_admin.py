@@ -31,7 +31,7 @@ def test_every_console_request_needs_a_session(stranger, host):
     assert len(routes) > 10
     for route in routes:
         for method in route.methods:
-            path = route.path.format(agent_id="1", device_id="1", photo_id="1", computer_id="1", program_id="1")
+            path = route.path.format(agent_id="1", device_id="1", photo_id="1", computer_id="1")
             assert stranger.request(method, path).status_code == 401, (method, path)
     stranger.cookies.set("agenteller_9000", "made-up")
     assert stranger.get("/api/state").status_code == 401

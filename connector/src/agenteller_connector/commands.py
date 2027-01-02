@@ -16,7 +16,7 @@ from pathlib import Path
 from websockets.exceptions import WebSocketException
 
 from agenteller_connector import known, service, storage
-from agenteller_connector.connection import NotLinked, Session, WrongServer, from_base64url, new_key, stay_connected
+from agenteller_connector.connection import NotLinked, Removed, Session, WrongServer, from_base64url, new_key, stay_connected
 
 
 def main() -> None:
@@ -66,6 +66,9 @@ def main() -> None:
         else:
             service.stop()
             print("Unlinked. Also remove this computer in Agenteller." if storage.forget() else "This computer isn't linked.")
+    except Removed as problem:
+        print(problem)
+        clean_up(getattr(arguments, "in_background", False))
     except (storage.Unusable, NotLinked) as problem:
         if getattr(arguments, "in_background", False):
             print(problem)  # ends well, or the system would start it again and again
@@ -86,25 +89,46 @@ def _set_up_logs(in_background: bool) -> None:
 
 
 def uninstall() -> None:
-    folder = storage.data_folder()
-    if folder not in Path(sys.executable).parents:
+    if not _is_own_installation():
         sys.exit("It wasn't installed with Agenteller's line. Use `unlink`, and then remove it the way you installed it.")
-    service.stop()
+    clean_up()
+    print("Also remove this computer in Agenteller.")
+
+
+def _is_own_installation() -> bool:
+    return storage.data_folder() in Path(sys.executable).parents
+
+
+def clean_up(in_background: bool = False) -> None:
+    """Removes everything that Agenteller's line put on this computer. Only the user's own list of agents stays.
+
+    `in_background` is whether this is the process that the system keeps running, which can't wait for its own end.
+    """
+    if not in_background:
+        service.stop()
+    logging.shutdown()  # Windows can't delete a file that's in use
     storage.forget()
     for name in ("running.lock", "running.pid", "connector.log", "connector.log.1"):
-        (storage.folder() / name).unlink(missing_ok=True)
-    with contextlib.suppress(OSError):  # the user's own agents.json stays
+        with contextlib.suppress(OSError):
+            (storage.folder() / name).unlink()
+    if not _is_own_installation():
+        if in_background:
+            service.stop(from_inside=True)
+        return
+    with contextlib.suppress(OSError):
         storage.folder().rmdir()
-    command = Path.home() / ".local" / "bin" / "agenteller-connector"
+    folder, command = storage.data_folder(), Path.home() / ".local" / "bin" / "agenteller-connector"
     if command.is_symlink() and folder in Path(os.readlink(command)).parents:
         command.unlink()
-    print("Removed. Also remove this computer in Agenteller.")
     if sys.platform == "win32":  # it can't delete a program that's still running, such as this one
-        later = f'ping -n 3 127.0.0.1 >nul & rmdir /s /q "{folder}"'
+        later = f'for /l %i in (1,1,15) do if exist "{folder}" (ping -n 2 127.0.0.1 >nul & rmdir /s /q "{folder}")'
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
         subprocess.Popen(f'cmd /d /s /c "{later}"', creationflags=flags, cwd=Path.home())
     else:
         shutil.rmtree(folder, ignore_errors=True)
+    print("The connector was removed from this computer.", flush=True)
+    if in_background:
+        service.stop(from_inside=True)  # last, because on a Mac this process ends here
 
 
 def read_code(code: str) -> tuple[storage.Link, str]:
@@ -155,8 +179,10 @@ async def run(waits: bool) -> None:
         for ending in (signal.SIGTERM, signal.SIGHUP):
             asyncio.get_running_loop().add_signal_handler(ending, task.cancel)
     with contextlib.suppress(asyncio.CancelledError):  # a signal
-        await stay_connected(link, lambda address: logging.info("Connected to Agenteller at %s", address))
-    lock.close()
+        try:
+            await stay_connected(link, lambda address: logging.info("Connected to Agenteller at %s", address))
+        finally:
+            lock.close()
 
 
 def show_status() -> None:
@@ -168,7 +194,6 @@ def show_status() -> None:
         lock.close()
     found = known.find_all()
     for agent in found:
-        install = "" if not agent.install else " Agenteller sets it up." if agent.can_set_up else f" Install it with: {agent.install}"
-        print(f"{agent.name}: {agent.problem or 'ready'}{install}")
+        print(f"{agent.name}: ready")
     if not found:
         print("No agents were found.")
