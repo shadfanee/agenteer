@@ -199,8 +199,9 @@ def test_agents_come_back_with_their_computer(host):
 def test_a_bad_folder_is_explained(host, tmp_path):
     async def work():
         async with served(host), connected(host) as computer:
-            agent = add_agent(host, computer, "/not/there")
-            await until(lambda: host.agents.problem(agent) == "There is no folder /not/there on this computer.")
+            missing = str(tmp_path / "missing")
+            agent = add_agent(host, computer, missing)
+            await until(lambda: host.agents.problem(agent) == f"There is no folder {missing} on this computer.")
 
     asyncio.run(work())
     agent = known.find_all()[0]

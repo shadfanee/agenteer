@@ -19,6 +19,8 @@ if sys.platform == "win32":
 
 LARGEST_LINE = 64_000_000  # bytes
 STOP_TIME = 5  # seconds it has to end by itself
+TEXT = {"PYTHONUTF8": "1"} if sys.platform == "win32" else {}
+"""Messages are in UTF-8, but programs written in Python expect another encoding on Windows."""
 log = logging.getLogger(__name__)
 
 
@@ -51,7 +53,7 @@ class Program:
         pipe = asyncio.subprocess.PIPE
         try:
             process = await asyncio.create_subprocess_exec(
-                *agent.command, cwd=folder, env={**os.environ, "PATH": search_path(), **agent.variables},
+                *agent.command, cwd=folder, env={**os.environ, **TEXT, "PATH": search_path(), **agent.variables},
                 stdin=pipe, stdout=pipe, stderr=pipe, limit=LARGEST_LINE,
                 start_new_session=True,  # so that everything it starts can be ended with it
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
