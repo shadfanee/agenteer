@@ -4,6 +4,9 @@
 	import { page } from '$app/state';
 	import AgentForm from '../AgentForm.svelte';
 	import AddDevice from './AddDevice.svelte';
+	import ConnectionDialog from './ConnectionDialog.svelte';
+	import FolderDialog from './FolderDialog.svelte';
+	import OpenSettings from './OpenSettings.svelte';
 	import PasswordDialog from './PasswordDialog.svelte';
 	import Photo from './Photo.svelte';
 	import { attempt } from '#lib/attempt.js';
@@ -18,7 +21,9 @@
 
 	const isPasswordOn = $derived(agent?.hasPassword && server.allowsPasswords);
 
-	let isAddingDevice = $state(false);
+	let isAddingDevice = $state(!!page.state.connectsDevice); // right after the agent was added
+	let isChangingConnection = $state(false);
+	let isChangingFolder = $state(false);
 	let isSettingPassword = $state(false);
 	let isRemoving = $state(false);
 
@@ -66,7 +71,31 @@
 				<dd class="break-all">{agent.address}</dd>
 				<dt class="text-muted-foreground">Type</dt>
 				<dd>{connectionTitles[agent.connection]}</dd>
+				{#if agent.program}
+					<dt class="text-muted-foreground">Computer</dt>
+					<dd class="break-all">{agent.program.computer || 'Removed'}</dd>
+				{/if}
 			</dl>
+			{#if agent.program}
+				<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
+					<div class="min-w-0 flex-1 basis-60">
+						<h3 class="font-medium">Folder</h3>
+						<p class="mt-0.5 break-all text-muted-foreground">{agent.program.folder || 'None yet'}</p>
+					</div>
+					<Button variant="outline" onclick={() => (isChangingFolder = true)}>Change</Button>
+				</div>
+			{/if}
+			{#if agent.settings}
+				<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
+					<div class="min-w-0 flex-1 basis-60">
+						<h3 class="font-medium">Model</h3>
+						<p class="mt-0.5 break-all text-muted-foreground">
+							{agent.settings.model} at {agent.settings.url}, {agent.settings.hasKey ? 'with an API key' : 'without an API key'}
+						</p>
+					</div>
+					<Button variant="outline" onclick={() => (isChangingConnection = true)}>Change</Button>
+				</div>
+			{/if}
 			<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
 				<div class="min-w-0 flex-1 basis-60">
 					<h3 class="font-medium">QR code</h3>
@@ -104,12 +133,18 @@
 		</div>
 	</Section>
 
+	{#if agent.program}
+		<Section title="Staying open"><OpenSettings {agent} program={agent.program} /></Section>
+	{/if}
+
 	<div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border bg-card p-4 text-sm">
 		<p>Remove this agent from Agenteller</p>
 		<Button variant="destructive" onclick={() => (isRemoving = true)}>Remove</Button>
 	</div>
 
 	<AddDevice {agent} bind:open={isAddingDevice} />
+	<ConnectionDialog {agent} bind:open={isChangingConnection} />
+	<FolderDialog {agent} bind:open={isChangingFolder} />
 	<PasswordDialog {agent} bind:open={isSettingPassword} />
 	<AlertDialog.Root bind:open={isRemoving}>
 		<AlertDialog.Content>

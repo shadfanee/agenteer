@@ -26,7 +26,7 @@ BAD_INVITE = "Its invite had expired, was already used, or was for another agent
 
 def log_in(database: Database, agent_id: str, login: Login, context: Context) -> tuple[str, str]:
     """Returns the device's ID, and what added it: "invite", "password", or "" if it was known. Raises NotLetIn."""
-    if not _signed(login, PURPOSE + context.nonce + context.fingerprint):
+    if not is_signed(login, PURPOSE + context.nonce + context.fingerprint):
         raise NotLetIn("Its signature was wrong.")
     if known := devices.find(database, agent_id, login.public_key):
         return known, ""
@@ -66,7 +66,8 @@ def _check_password(database: Database, agent_id: str, attempt: PasswordProof, c
     return proof
 
 
-def _signed(login: Login, text: bytes) -> bool:
+def is_signed(login: Login, text: bytes) -> bool:
+    """Whether whoever sent this has the private key."""
     try:
         key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), login.public_key)
         key.verify(login.signature, text, ec.ECDSA(hashes.SHA256()))

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS agents (
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
     path TEXT NOT NULL UNIQUE,
     connection TEXT NOT NULL,
+    settings TEXT NOT NULL DEFAULT '{}',
     is_on INTEGER NOT NULL DEFAULT 1,
     photo BLOB,
     photo_id TEXT,
@@ -44,6 +45,18 @@ CREATE TABLE IF NOT EXISTS invites (
     agent_id TEXT NOT NULL REFERENCES agents ON DELETE CASCADE,
     expires REAL NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS computers (
+    id TEXT PRIMARY KEY,
+    public_key BLOB NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    added TEXT NOT NULL,
+    last_connected TEXT NOT NULL,
+    ip TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE TABLE IF NOT EXISTS computer_codes (
+    hash BLOB PRIMARY KEY,
+    expires REAL NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY,
     agent_id TEXT NOT NULL REFERENCES agents ON DELETE CASCADE,
@@ -52,7 +65,8 @@ CREATE TABLE IF NOT EXISTS chats (
     last_used TEXT NOT NULL,
     change INTEGER NOT NULL,
     is_deleted INTEGER NOT NULL DEFAULT 0,
-    is_pinned INTEGER NOT NULL DEFAULT 0
+    is_pinned INTEGER NOT NULL DEFAULT 0,
+    session TEXT
 ) STRICT;
 CREATE TABLE IF NOT EXISTS messages (
     position INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -101,6 +115,10 @@ class Database:
                 self.connection.execute("ALTER TABLE devices ADD COLUMN ip TEXT NOT NULL DEFAULT ''")
             if not self._has_column("chats", "is_pinned"):
                 self.connection.execute("ALTER TABLE chats ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0")
+            if not self._has_column("chats", "session"):
+                self.connection.execute("ALTER TABLE chats ADD COLUMN session TEXT")
+            if not self._has_column("agents", "settings"):
+                self.connection.execute("ALTER TABLE agents ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'")
             # Passwords kept in the older form can't be used anymore and have to be set again.
             self.connection.execute("UPDATE agents SET password_hash = NULL WHERE password_hash NOT LIKE '%.%.%'")
             self.connection.execute("INSERT OR IGNORE INTO meta VALUES ('store_id', ?), ('change', 0)", [str(uuid.uuid4())])

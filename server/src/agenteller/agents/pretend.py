@@ -4,7 +4,7 @@ import asyncio
 import re
 from collections.abc import AsyncIterator
 
-from agenteller.agents.agent import Agent
+from agenteller.agents.agent import Agent, Request, Text
 
 
 class PretendAgent(Agent):
@@ -12,14 +12,13 @@ class PretendAgent(Agent):
     PER_WORD = 0.06
 
     async def start(self) -> None:
-        self.set_state("waking")
         await asyncio.sleep(self.WAKING)
-        self.set_state("ready")
 
     async def stop(self) -> None:
-        self.set_state("offline")
+        pass
 
-    async def reply(self, chat_id: str, text: str) -> AsyncIterator[str]:
+    async def reply(self, request: Request) -> AsyncIterator[Text]:
+        text = request.text
         quote = text if len(text) <= 300 else text[:300] + "…"
         answer = (
             f"Hi, I'm **{self.name}**, a pretend agent. You said:\n\n{quote}\n\n"
@@ -28,4 +27,4 @@ class PretendAgent(Agent):
         )
         for word in re.findall(r"\S+\s*", answer):
             await asyncio.sleep(self.PER_WORD)
-            yield word
+            yield Text(word)

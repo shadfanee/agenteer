@@ -4,13 +4,72 @@ import { leave } from '#lib/session.js';
 
 /** The states an agent can report, as named in docs/protocol.md. */
 export type AgentState = 'ready' | 'waking' | 'asleep' | 'offline' | 'unknown';
-export type Connection = 'pretend';
+export type Connection = 'pretend' | 'address' | 'program';
+
+/** How a model at a web address is reached. */
+export interface WebAddress {
+	url: string;
+	model: string;
+	/** Left out to keep the saved one. The server never sends it back. */
+	key?: string;
+}
+
+/** An agent that a connector opens on its computer. */
+export interface ProgramChoice {
+	/** The computer's ID. */
+	computer: string;
+	program: string;
+	folder: string;
+}
+
+/** What a new agent needs, besides its name. Only the one for its connection is used. */
+export interface Details {
+	settings?: WebAddress;
+	program?: ProgramChoice;
+}
+
+/** A computer that was linked with a connector. */
+export interface Computer {
+	id: string;
+	name: string;
+	ip: string;
+	lastConnected: Date;
+	isOnline: boolean;
+	/** The agents on it. Empty while it's offline. */
+	programs: {
+		id: string;
+		name: string;
+	}[];
+}
+
+/** What the user decides about an agent that a connector opens. */
+export interface ProgramOptions {
+	/** Minutes without a reply. 0 is never. */
+	close_after: number;
+	most_open: number;
+	waits_for_tasks: boolean;
+}
 
 export interface Agent {
 	id: string;
 	name: string;
 	connection: Connection;
+	/** Only for an agent with a web address. */
+	settings: { url: string; model: string; hasKey: boolean } | null;
+	/** Only for an agent that a connector opens. `computer` is a name, and empty if it was removed. */
+	program: {
+		computer: string;
+		program: string;
+		folder: string;
+		/** Whether it says what it has running in the background. */
+		reportsTasks: boolean;
+		options: ProgramOptions;
+	} | null;
+	/** Whether it was started. It can still be offline then, if it can't be reached. */
+	isOn: boolean;
 	state: AgentState;
+	/** Why it can't be reached. Empty if it can, or if it's off. */
+	problem: string;
 	/** What devices use to reach it. It stays the same if the name changes. */
 	address: string;
 	hasPassword: boolean;
@@ -60,15 +119,15 @@ export interface LogPage {
 	perPage: number;
 }
 
-export const connectionTitles: Record<Connection, string> = { pretend: 'Pretend agent' };
+export const connectionTitles: Record<Connection, string> = { pretend: 'Pretend agent', address: 'Web address', program: 'On your computer' };
 
 export const agents = $state<Agent[]>([]);
+export const computers = $state<Computer[]>([]);
 export const devices = $state<Device[]>([]);
 /** Only the latest few, newest first. `loadLogs` gets the rest. */
 export const logs = $state<LogEntry[]>([]);
 export const server = $state({ address: '', port: 0, allowsPasswords: true, isLoaded: false, isReachable: true });
 
-export const isRunning = (agent: Agent) => agent.state !== 'offline';
 export const isComputer = (device: Device) => /\b(i?mac|macbook)\b/i.test(device.name) && !/iphone|ipad/i.test(device.name);
 export const photoOf = (agent: Agent) => agent.photoId && `/api/agents/${agent.id}/photo/${agent.photoId}`;
 
@@ -123,6 +182,7 @@ function show(state: any) {
 		added: date(device.added),
 		lastConnected: date(device.lastConnected)
 	}));
+	replace(computers, state.computers, (computer) => ({ ...computer, lastConnected: date(computer.lastConnected) }));
 	replace(logs, state.logs, (entry) => ({ ...entry, date: date(entry.date) }));
 }
 
@@ -162,7 +222,15 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
 	return response;
 }
 
-export const addAgent = (name: string, connection: Connection) => send('POST', '/agents', { name, connection });
+/** Returns the new agent's ID. */
+export const addAgent = async (name: string, connection: Connection, details: Details = {}): Promise<string> =>
+	(await (await send('POST', '/agents', { name, connection, ...details })).json()).id;
+export const changeConnection = (id: string, settings: WebAddress) => send('PUT', `/agents/${id}/connection`, settings);
+/** The names of the models a server has. Without a key, the one saved for the agent is used. */
+export const findModels = async (url: string, key?: string, agentId?: string): Promise<string[]> =>
+	(await send('POST', '/models', { url, key, agent_id: agentId })).json();
+export const changeFolder = (id: string, folder: string) => send('PUT', `/agents/${id}/folder`, { folder });
+export const changeOptions = (id: string, options: ProgramOptions) => send('PUT', `/agents/${id}/options`, options);
 export const renameAgent = (id: string, name: string) => send('PATCH', `/agents/${id}`, { name });
 export const removeAgent = (id: string) => send('DELETE', `/agents/${id}`);
 export const startAgent = (id: string) => send('POST', `/agents/${id}/start`);
@@ -171,11 +239,33 @@ export const setPhoto = (id: string, photo: Blob) => send('PUT', `/agents/${id}/
 export const removePhoto = (id: string) => send('DELETE', `/agents/${id}/photo`);
 export const setPassword = (id: string, password: string) => send('PUT', `/agents/${id}/password`, { password });
 export const turnOffPassword = (id: string) => send('DELETE', `/agents/${id}/password`);
+export const removeComputer = (id: string) => send('DELETE', `/computers/${id}`);
 export const removeDevice = (id: string) => send('DELETE', `/devices/${id}`);
 export const setAddress = (address: string) => send('PUT', '/server/address', { address });
 
 /** Whether devices can be added with a password at all. If not, only invites work. */
 export const allowPasswords = (allowed: boolean) => send('PUT', '/server/passwords', { allowed });
+
+/** What links one computer, and how many seconds it lasts. */
+/** What to paste on a computer to install the connector and link it, for each kind of system. */
+export interface InstallLines {
+	unix: string;
+	windows: string;
+}
+
+export interface ComputerCode {
+	code: string;
+	/** In seconds. */
+	lifetime: number;
+	/** For the computer Agenteller runs on. Empty if the connector hasn't been built. */
+	here: InstallLines | null;
+	/** For all others. Also empty if the server has no address yet that they could reach. */
+	elsewhere: InstallLines | null;
+}
+
+export async function createComputerCode(): Promise<ComputerCode> {
+	return (await send('POST', '/computers/codes')).json();
+}
 
 /** The text for a QR code that adds one device, and how many seconds it lasts. */
 export async function createInvite(agentId: string): Promise<{ token: string; lifetime: number }> {

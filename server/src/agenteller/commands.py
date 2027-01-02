@@ -86,7 +86,7 @@ def run(arguments: argparse.Namespace) -> None:
 
 
 async def serve(port: int, device_port: int, host: str, address: str) -> None:
-    shared = Host(settings.folder(), port, address)
+    shared = Host(settings.folder(), port, address, device_port)
     # Only errors are printed: strangers can cause any number of warnings. Nobody can choose the address in the logs either.
     common = {"log_level": "error", "proxy_headers": False, "server_header": False}
     console = uvicorn.Server(uvicorn.Config(create_app(shared), host=host, port=port, **common))

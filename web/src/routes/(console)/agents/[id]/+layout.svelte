@@ -4,7 +4,7 @@
 	import AgentStatus from '#lib/components/AgentStatus.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { agents, isRunning, startAgent, stopAgent } from '#lib/host.svelte.js';
+	import { agents, startAgent, stopAgent } from '#lib/host.svelte.js';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -23,12 +23,23 @@
 		{#snippet status()}
 			<span class="text-sm" aria-live="polite"><AgentStatus state={agent.state} /></span>
 		{/snippet}
-		{#if isRunning(agent)}
-			<Button variant="outline" onclick={() => attempt(stopAgent(agent.id))}>Stop</Button>
-		{:else}
-			<Button variant="outline" onclick={() => attempt(startAgent(agent.id))}>Start</Button>
-		{/if}
+		<div class="flex gap-2">
+			{#if agent.isOn && agent.problem}
+				<Button variant="outline" onclick={() => attempt(startAgent(agent.id))}>Try now</Button>
+			{/if}
+			{#if agent.isOn}
+				<Button variant="outline" onclick={() => attempt(stopAgent(agent.id))}>Stop</Button>
+			{:else}
+				<Button variant="outline" onclick={() => attempt(startAgent(agent.id))}>Start</Button>
+			{/if}
+		</div>
 	</PageHeader>
+
+	{#if agent.problem}
+		<p class="mb-6 rounded-lg border bg-card p-4 text-sm" role="status">
+			{agent.name} can't be reached. {agent.problem} Agenteller keeps trying.
+		</p>
+	{/if}
 
 	<nav aria-label="Agent" class="-mt-3 mb-6 flex gap-5 border-b text-sm">
 		{#each tabs as { title, path } (path)}

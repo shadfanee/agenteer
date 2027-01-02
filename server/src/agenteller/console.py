@@ -5,10 +5,14 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StringConstraints, ValidationError
 
-from agenteller.access import devices, invites, password
-from agenteller.agents.registry import LARGEST_PHOTO, NameTaken
+from agenteller import installer
+from agenteller.access import computers, devices, invites, password
+from agenteller.agents.agent import AgentProblem
+from agenteller.agents.options import Options
+from agenteller.agents.registry import LANGUAGES, LARGEST_PHOTO, NameTaken
+from agenteller.agents.web_address import ModelServer, WebAddressAgent, WebAddressSettings, origin
 from agenteller.database import LogKind
 from agenteller.signin import signed_in_only
 
@@ -19,9 +23,42 @@ RECENT_LOGS = 5
 LOGS_PER_PAGE = 25
 
 
+class NewConnection(BaseModel):
+    """A web address for an agent that has one. Without a key, the saved one is kept."""
+
+    url: str
+    model: str
+    key: str | None = None
+
+
+class ModelSearch(BaseModel):
+    """Where to look for models. For an agent that has a key already, it can be left out."""
+
+    url: str
+    key: str | None = None
+    agent_id: str | None = None
+
+
+Folder = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+class NewFolder(BaseModel):
+    folder: Folder
+
+
+class NewProgram(BaseModel):
+    """An agent that a connector opens on its computer."""
+
+    computer: str
+    program: str
+    folder: Folder
+
+
 class NewAgent(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
-    connection: Literal["pretend"]
+    connection: Literal["pretend", "address", "program"]
+    settings: NewConnection | None = None
+    program: NewProgram | None = None
 
 
 class AgentName(BaseModel):
@@ -72,6 +109,7 @@ def create_console(host: "Host") -> APIRouter:
                 }
                 for row in host.database.all("SELECT * FROM devices ORDER BY added, rowid")
             ],
+            "computers": [_computer(host, row) for row in host.database.all("SELECT * FROM computers ORDER BY added, rowid")],
             "logs": [
                 _log(row) for row in host.database.all("SELECT * FROM logs ORDER BY id DESC LIMIT ?", RECENT_LOGS)
             ],
@@ -96,7 +134,7 @@ def create_console(host: "Host") -> APIRouter:
 
     @api.put("/server/address", status_code=204)
     async def set_address(new: ServerAddress) -> None:
-        host.set_address(new.address)
+        await host.set_address(new.address)
 
     @api.put("/server/passwords", status_code=204)
     async def allow_passwords(new: PasswordsAllowed) -> None:
@@ -108,8 +146,15 @@ def create_console(host: "Host") -> APIRouter:
 
     @api.post("/agents", status_code=201)
     async def add_agent(new: NewAgent) -> dict[str, str]:
+        settings = {}
+        if new.connection == "address":
+            if not new.settings:
+                raise HTTPException(422, "Enter the address and the model.")
+            settings = _checked(WebAddressSettings, url=new.settings.url, model=new.settings.model, key=new.settings.key or "")
+        elif new.connection == "program":
+            settings = _offered(host, new.program)
         try:
-            return {"id": host.agents.add(new.name, new.connection)}
+            return {"id": host.agents.add(new.name, new.connection, settings)}
         except NameTaken:
             raise HTTPException(409, "Another agent already has this name.") from None
 
@@ -121,6 +166,46 @@ def create_console(host: "Host") -> APIRouter:
         except NameTaken:
             raise HTTPException(409, "Another agent already has this name.") from None
         host.send_profile(agent_id)
+
+    def key_for(agent_id: str, url: str, key: str | None) -> str:
+        """The new key, or the saved one if there is none."""
+        if key is not None:
+            return key
+        saved = host.agents.settings(agent_id)
+        if saved["key"] and origin(_checked(ModelServer, url=url)["url"]) != origin(saved["url"]):
+            # Otherwise someone at the console could have the key sent to a server of their own.
+            raise HTTPException(422, "Enter the API key again, because the address is on another server.")
+        return saved["key"]
+
+    @api.post("/models")
+    async def models(search: ModelSearch) -> list[str]:
+        """What a server offers, for choosing a model."""
+        key = search.key or ""
+        if search.agent_id and existing(search.agent_id)["connection"] == "address":
+            key = key_for(search.agent_id, search.url, search.key)
+        try:
+            return await WebAddressAgent("", _checked(ModelServer, url=search.url, key=key), lambda state: None).models()
+        except AgentProblem as problem:
+            raise HTTPException(422, str(problem)) from None
+
+    @api.put("/agents/{agent_id}/connection", status_code=204)
+    async def change_connection(agent_id: str, new: NewConnection) -> None:
+        if existing(agent_id)["connection"] != "address":
+            raise HTTPException(409, "This agent has no address to change.")
+        settings = _checked(WebAddressSettings, url=new.url, model=new.model, key=key_for(agent_id, new.url, new.key))
+        await host.agents.change_settings(agent_id, settings)
+
+    @api.put("/agents/{agent_id}/folder", status_code=204)
+    async def change_folder(agent_id: str, new: NewFolder) -> None:
+        if existing(agent_id)["connection"] != "program":
+            raise HTTPException(409, "This agent has no folder.")
+        await host.agents.change_settings(agent_id, host.agents.settings(agent_id) | {"folder": new.folder})
+
+    @api.put("/agents/{agent_id}/options", status_code=204)
+    async def change_options(agent_id: str, new: Options) -> None:
+        if existing(agent_id)["connection"] != "program":
+            raise HTTPException(409, "This agent has no such settings.")
+        host.agents.change_options(agent_id, new)
 
     @api.delete("/agents/{agent_id}", status_code=204)
     async def remove_agent(agent_id: str) -> None:
@@ -192,6 +277,28 @@ def create_console(host: "Host") -> APIRouter:
         password.turn_off(host.database, agent_id)
         host.database.log("Password turned off", agent_id, "security", "Devices already added stay added.")
 
+    @api.post("/computers/codes", status_code=201)
+    async def computer_code() -> dict:
+        code = computers.create_code(host.database, host.connector_addresses, host.certificate.fingerprint)
+        detail = f"It links one computer and lasts {computers.LIFETIME // 60} minutes."
+        host.database.log("Code for a computer created", None, "security", detail)
+        here, *other = host.connector_addresses
+        return {
+            "code": code,
+            "lifetime": computers.LIFETIME,
+            "here": installer.lines(host, here, code),
+            "elsewhere": installer.lines(host, other[0], code) if other else None,
+        }
+
+    @api.delete("/computers/{computer_id}", status_code=204)
+    async def remove_computer(computer_id: str) -> None:
+        computer = host.database.one("SELECT * FROM computers WHERE id = ?", computer_id)
+        if not computer:
+            raise HTTPException(404, "There is no such computer.")
+        await host.computers.remove(computer_id)
+        detail = "Its connector uninstalls itself, or does so when it connects the next time. Agents on it can't be reached."
+        host.database.log(f"The computer {computer['name']} was removed", None, "security", detail)
+
     @api.delete("/devices/{device_id}", status_code=204)
     async def remove_device(device_id: str) -> None:
         device = host.database.one("SELECT * FROM devices WHERE id = ?", device_id)
@@ -216,6 +323,65 @@ def _log(row) -> dict:
     }
 
 
+def _checked(kind: type[ModelServer], **settings: str) -> dict:
+    try:
+        return kind(**settings).model_dump()
+    except ValidationError as error:
+        problem = error.errors()[0]
+        texts = {"model": "Enter the name of the model.", "key": "That isn't an API key."}
+        text = texts.get(problem["loc"][0]) or str(problem.get("ctx", {}).get("error", "That address is too long."))
+        raise HTTPException(422, text) from None
+
+
+def _offered(host: "Host", new: NewProgram | None) -> dict:
+    """The settings for an agent, if its computer really has it."""
+    link = new and host.computers.link(new.computer)
+    if not link:
+        raise HTTPException(422, "Choose a computer that's connected.")
+    program = next((program for program in link.programs if program.id == new.program), None)
+    if not program:
+        raise HTTPException(422, f"{link.name} doesn't have that agent.")
+    if program.language not in LANGUAGES:
+        raise HTTPException(422, f"Agenteller has to be updated before it can talk to {program.name}.")
+    return {"computer": new.computer, "program": new.program, "folder": new.folder, "language": program.language}
+
+
+def _computer(host: "Host", row) -> dict:
+    link = host.computers.link(row["id"])
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "ip": row["ip"],
+        "added": row["added"],
+        "lastConnected": row["last_connected"],
+        "isOnline": link is not None,
+        "programs": [program.model_dump() for program in link.programs] if link else [],
+    }
+
+
+def _program(host: "Host", agent) -> dict | None:
+    """Where an agent runs, if a connector opens it."""
+    if agent["connection"] != "program":
+        return None
+    settings = host.agents.settings(agent["id"])
+    row = host.database.one("SELECT name FROM computers WHERE id = ?", settings["computer"])
+    return {
+        "computer": row["name"] if row else "",
+        "program": settings["program"],
+        "folder": settings["folder"],
+        "reportsTasks": settings.get("language") == "claude",
+        "options": Options.of(settings).model_dump(),
+    }
+
+
+def _settings(host: "Host", agent) -> dict | None:
+    """What the console may show of an agent's settings: everything but the key."""
+    if agent["connection"] != "address":
+        return None
+    settings = host.agents.settings(agent["id"])
+    return {"url": settings["url"], "model": settings["model"], "hasKey": bool(settings["key"])}
+
+
 def _agent(host: "Host", agent) -> dict:
     replies = host.chats.replies(agent["id"])
     newest = max(replies, key=lambda reply: reply.started, default=None)
@@ -223,7 +389,11 @@ def _agent(host: "Host", agent) -> dict:
         "id": agent["id"],
         "name": agent["name"],
         "connection": agent["connection"],
+        "settings": _settings(host, agent),
+        "program": _program(host, agent),
+        "isOn": bool(agent["is_on"]),
         "state": host.agents.state(agent["id"]),
+        "problem": host.agents.problem(agent["id"]),
         "address": host.agent_address(agent),
         "hasPassword": agent["password_hash"] is not None,
         "photoId": agent["photo_id"],

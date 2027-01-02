@@ -122,19 +122,9 @@ class Connection:
                 raise NotLetIn("It sent something this server doesn't understand.")
         except NotLetIn as reason:  # nothing but login_failed is said before the login
             if not is_refused:
-                self._log_failure("A device wasn't let in", agent and agent["id"], f"From {self._address}. {reason}")
-                if self._host.failed_logins.add(self._address):
-                    detail = "It failed to sign in too often. It can try again in 10 minutes. Devices already added still connect."
-                    self._log_failure(f"{self._address} is refused for now", None, detail)
+                self._host.login_failed("A device wasn't let in", agent and agent["id"], self._address, str(reason))
             return False
         return True
-
-    def _log_failure(self, text: str, agent_id: str | None, detail: str) -> None:
-        failures = self._host.failed_logins
-        if failures.may_log():
-            if failures.is_last_logged:
-                detail += " There were many of these. More aren't listed for up to an hour."
-            self._host.database.log(text, agent_id, "security", detail)
 
     def _send_preview(self, agent, extra: dict[str, str]) -> None:
         photo = {"photo": base64url(agent["photo"])} if agent["photo"] else {}

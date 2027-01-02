@@ -5,7 +5,10 @@ declare global {
 		// interface Error {}
 		// interface Locals {}
 		// interface PageData {}
-		// interface PageState {}
+		interface PageState {
+			/** Whether an agent's page starts with the QR code for a device. */
+			connectsDevice?: boolean;
+		}
 		// interface Platform {}
 	}
 }

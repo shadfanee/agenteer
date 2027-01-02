@@ -3,9 +3,11 @@
 import json
 import sqlite3
 
+from agenteller.agents.agent import Turn
 from agenteller.database import Database, now
 
 TITLE_LENGTH = 60
+LONGEST_MEMORY = 400_000  # characters of a chat that an agent is given with a new message
 LARGEST_HISTORY = 900_000  # bytes, to stay under the protocol's 1 MB
 
 
@@ -37,6 +39,21 @@ class ChatStore:
 
     def last_message(self, chat_id: str) -> sqlite3.Row | None:
         return self._database.one("SELECT * FROM messages WHERE chat_id = ? ORDER BY position DESC LIMIT 1", chat_id)
+
+    def turns_before(self, message_id: str) -> tuple[Turn, ...]:
+        """What was said in the chat before a message, oldest first. If it's very long, only the newest part."""
+        rows = self._database.connection.execute(
+            """SELECT sender, text FROM messages WHERE text != '' AND chat_id = (SELECT chat_id FROM messages WHERE id = ?)
+               AND position < (SELECT position FROM messages WHERE id = ?) ORDER BY position DESC""",
+            [message_id, message_id],
+        )
+        turns, length = [], 0
+        for row in rows:
+            length += len(row["text"])
+            if length > LONGEST_MEMORY:
+                break
+            turns.append(Turn(row["sender"], row["text"]))
+        return tuple(reversed(turns))
 
     def restart(self, chat_id: str, reply_id: str) -> int:
         """Empties a reply, to be written again."""
