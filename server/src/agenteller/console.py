@@ -10,6 +10,7 @@ from pydantic import BaseModel, StringConstraints, ValidationError
 from agenteller import installer
 from agenteller.access import computers, devices, invites, password
 from agenteller.agents.agent import AgentProblem
+from agenteller.agents.options import Options
 from agenteller.agents.registry import LANGUAGES, LARGEST_PHOTO, NameTaken
 from agenteller.agents.web_address import ModelServer, WebAddressAgent, WebAddressSettings, origin
 from agenteller.database import LogKind
@@ -200,6 +201,12 @@ def create_console(host: "Host") -> APIRouter:
             raise HTTPException(409, "This agent has no folder.")
         await host.agents.change_settings(agent_id, host.agents.settings(agent_id) | {"folder": new.folder})
 
+    @api.put("/agents/{agent_id}/options", status_code=204)
+    async def change_options(agent_id: str, new: Options) -> None:
+        if existing(agent_id)["connection"] != "program":
+            raise HTTPException(409, "This agent has no such settings.")
+        host.agents.change_options(agent_id, new)
+
     @api.delete("/agents/{agent_id}", status_code=204)
     async def remove_agent(agent_id: str) -> None:
         existing(agent_id)
@@ -358,7 +365,13 @@ def _program(host: "Host", agent) -> dict | None:
         return None
     settings = host.agents.settings(agent["id"])
     row = host.database.one("SELECT name FROM computers WHERE id = ?", settings["computer"])
-    return {"computer": row["name"] if row else "", "program": settings["program"], "folder": settings["folder"]}
+    return {
+        "computer": row["name"] if row else "",
+        "program": settings["program"],
+        "folder": settings["folder"],
+        "reportsTasks": settings.get("language") == "claude",
+        "options": Options.of(settings).model_dump(),
+    }
 
 
 def _settings(host: "Host", agent) -> dict | None:

@@ -19,7 +19,7 @@ from agenteller_connector import service, storage
 from test_computers import AGENT, new_code, say, served
 
 from agenteller import installer
-from agenteller.agents.program import ProgramAgent
+from agenteller.agents import options
 from agenteller.server import Host
 
 IS_WINDOWS = sys.platform == "win32"
@@ -49,7 +49,7 @@ async def connector(*arguments: str) -> str:
 async def work(folder: Path) -> None:
     host = Host(folder / "data", 9000, "localhost:1")
     (folder / "agent.py").write_text(AGENT, encoding="utf-8")
-    ProgramAgent.IDLE_TIME = 2
+    options.MINUTE = 0.2
     async with served(host):
         began = time.monotonic()
         try:

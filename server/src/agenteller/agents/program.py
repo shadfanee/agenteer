@@ -8,8 +8,10 @@ import contextlib
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
+from agenteller.agents import options
 from agenteller.agents.acp import AcpAgent
 from agenteller.agents.agent import AgentProblem, Event, Request
+from agenteller.agents.options import Options
 from agenteller.agents.rpc import Pipe
 
 if TYPE_CHECKING:
@@ -18,8 +20,6 @@ if TYPE_CHECKING:
 
 class ProgramAgent(AcpAgent):
     """`settings` has the `computer`, the `program` as that computer calls it, and the `folder` it works in."""
-
-    IDLE_TIME = 10 * 60  # seconds without a reply until it's closed
 
     def __init__(self, computers: "Computers", *rest) -> None:
         super().__init__(*rest)
@@ -79,11 +79,18 @@ class ProgramAgent(AcpAgent):
         self._is_asleep = False
         self.set_state("ready")
 
-    def _wait_for_idle(self) -> None:
-        self._timer = asyncio.create_task(self._fall_asleep())
+    def options_changed(self) -> None:
+        if self.state == "ready" and not self._in_use:
+            self._wait_for_idle()
 
-    async def _fall_asleep(self) -> None:
-        await asyncio.sleep(self.IDLE_TIME)
+    def _wait_for_idle(self) -> None:
+        if self._timer:
+            self._timer.cancel()
+        minutes = Options.of(self.settings).close_after
+        self._timer = asyncio.create_task(self._fall_asleep(minutes * options.MINUTE)) if minutes else None
+
+    async def _fall_asleep(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
         self._timer = None  # from here on it isn't canceled halfway, and a new message waits until it's done
         async with self._changing:
             if not self._in_use and not self._is_asleep:

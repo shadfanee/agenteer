@@ -93,6 +93,9 @@ class Agent(ABC):
         """Before a new start, so that an old connection can't end the new one."""
         self._lost = asyncio.Queue()
 
+    def options_changed(self) -> None:
+        """The user changed something in `settings` that doesn't need a new connection."""
+
     @abstractmethod
     async def start(self) -> None:
         """Returns once the agent can answer. Raises `AgentProblem` if it can't be reached, and is then tried again."""

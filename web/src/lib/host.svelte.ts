@@ -42,6 +42,14 @@ export interface Computer {
 	}[];
 }
 
+/** What the user decides about an agent that a connector opens. */
+export interface ProgramOptions {
+	/** Minutes without a reply. 0 is never. */
+	close_after: number;
+	most_open: number;
+	waits_for_tasks: boolean;
+}
+
 export interface Agent {
 	id: string;
 	name: string;
@@ -49,7 +57,14 @@ export interface Agent {
 	/** Only for an agent with a web address. */
 	settings: { url: string; model: string; hasKey: boolean } | null;
 	/** Only for an agent that a connector opens. `computer` is a name, and empty if it was removed. */
-	program: { computer: string; program: string; folder: string } | null;
+	program: {
+		computer: string;
+		program: string;
+		folder: string;
+		/** Whether it says what it has running in the background. */
+		reportsTasks: boolean;
+		options: ProgramOptions;
+	} | null;
 	/** Whether it was started. It can still be offline then, if it can't be reached. */
 	isOn: boolean;
 	state: AgentState;
@@ -215,6 +230,7 @@ export const changeConnection = (id: string, settings: WebAddress) => send('PUT'
 export const findModels = async (url: string, key?: string, agentId?: string): Promise<string[]> =>
 	(await send('POST', '/models', { url, key, agent_id: agentId })).json();
 export const changeFolder = (id: string, folder: string) => send('PUT', `/agents/${id}/folder`, { folder });
+export const changeOptions = (id: string, options: ProgramOptions) => send('PUT', `/agents/${id}/options`, options);
 export const renameAgent = (id: string, name: string) => send('PATCH', `/agents/${id}`, { name });
 export const removeAgent = (id: string) => send('DELETE', `/agents/${id}`);
 export const startAgent = (id: string) => send('POST', `/agents/${id}/start`);

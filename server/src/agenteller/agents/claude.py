@@ -12,7 +12,9 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
+from agenteller.agents import options
 from agenteller.agents.agent import Agent, AgentProblem, Event, Notice, Request, Text
+from agenteller.agents.options import Options
 from agenteller.agents.rpc import Pipe, PipeClosed
 from agenteller.agents.words import as_dict, prompt_for, shortened
 
@@ -21,7 +23,6 @@ if TYPE_CHECKING:
 
 START_TIME = 60  # seconds
 STOP_TIME = 15  # seconds it has to stop a reply before the chat can go on
-MOST_OPEN = 3  # chats that stay open while nothing is written in them, because each takes a lot of memory
 ASKING_MODE = "default"
 """The mode in which it asks before it changes something. The connector starts it in this one."""
 REFUSAL = "Agenteller can't ask the user for permission yet, so this was refused. Go on without it, or say what you need."
@@ -37,6 +38,8 @@ class Conversation:
         self.idle = asyncio.Event()
         """Whether it isn't working on anything, also not on a reply that the user stopped."""
         self.idle.set()
+        self.has_tasks = False
+        """Whether something that it started in the background is still running."""
         self.messages: asyncio.Queue[dict | None] | None = None
         """What arrives for the reply that is being written. Ends with None if the process does."""
         self._answers: dict[str, asyncio.Future] = {}
@@ -72,6 +75,8 @@ class Conversation:
             return await self._refuse(message)
         if kind == "system" and message.get("subtype") == "init":
             self.idle.clear()  # it can also start by itself, such as when something in the background is done
+        if kind == "system" and message.get("subtype") == "background_tasks_changed":
+            self.has_tasks = bool(message.get("tasks"))
         if self.messages:
             self.messages.put_nowait(message)
         if kind == "result":
@@ -122,8 +127,6 @@ class Conversation:
 
 class ClaudeAgent(Agent):
     """`settings` has the `computer`, the `program` as that computer calls it, and the `folder` it works in."""
-
-    IDLE_TIME = 10 * 60  # seconds without a reply until everything is closed
 
     def __init__(self, computers: "Computers", *rest) -> None:
         super().__init__(*rest)
@@ -176,14 +179,28 @@ class ClaudeAgent(Agent):
             task.cancel()
         await asyncio.gather(*self._stopping, *(one.close() for one in conversations), return_exceptions=True)
 
-    def _wait_for_idle(self) -> None:
-        self._timer = asyncio.create_task(self._fall_asleep())
+    def options_changed(self) -> None:
+        if self.state == "ready" and not self._in_use:
+            self._wait_for_idle()
 
-    async def _fall_asleep(self) -> None:
-        await asyncio.sleep(self.IDLE_TIME)
+    def _wait_for_idle(self) -> None:
+        if self._timer:
+            self._timer.cancel()
+        minutes = Options.of(self.settings).close_after
+        self._timer = asyncio.create_task(self._fall_asleep(minutes * options.MINUTE)) if minutes else None
+
+    async def _fall_asleep(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+        while any(map(self._has_work, self._open.values())):
+            await asyncio.sleep(seconds)
         self._timer = None  # so that a new message doesn't cancel it halfway. It gets a new process, and never a closed one
         self.set_state("asleep")
         await self._close_all()
+
+    def _has_work(self, conversation: Conversation) -> bool:
+        """Whether closing it would end something that the user wants to go on."""
+        waits = Options.of(self.settings).waits_for_tasks
+        return conversation.is_open and (not conversation.idle.is_set() or (waits and conversation.has_tasks))
 
     # Replies
 
@@ -240,8 +257,8 @@ class ClaudeAgent(Agent):
         return conversation, is_new
 
     async def _close_old(self) -> None:
-        idle = [chat_id for chat_id, one in list(self._open.items())[:-1] if one.idle.is_set()]
-        for chat_id in idle[: max(0, len(self._open) - MOST_OPEN)]:
+        idle = [chat_id for chat_id, one in list(self._open.items())[:-1] if not self._has_work(one)]
+        for chat_id in idle[: max(0, len(self._open) - Options.of(self.settings).most_open)]:
             await self._open.pop(chat_id).close()
 
     async def _events(self, chat_id: str, conversation: Conversation) -> AsyncIterator[Event]:

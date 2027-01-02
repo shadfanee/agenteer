@@ -10,9 +10,10 @@ import pytest
 from agenteller_connector import known
 from test_computers import connected, offer, served, this_computer, until  # noqa: F401
 
-from agenteller.agents import claude
+from agenteller.agents import options
 from agenteller.agents.agent import AgentProblem, Notice, Request, Turn
 from agenteller.agents.claude import ClaudeAgent
+from agenteller.agents.options import Options
 
 CLAUDE = '''
 import json, pathlib, sys, threading, queue, uuid
@@ -49,6 +50,9 @@ while message := lines.get():
             say(type="control_request", request_id=number, request={"subtype": "can_use_tool", "tool_name": "Write", "input": {"file_path": "/x"}})
             answer = lines.get()["response"]
         write(answer["response"]["behavior"]); end()
+    elif text in ("start task", "end task"):
+        say(type="system", subtype="background_tasks_changed", tasks=[{"task_id": "1"}] if text == "start task" else [])
+        write(text); end()
     elif text == "long":
         write("working")
         while lines.get().get("request", {}).get("subtype") != "interrupt": pass
@@ -172,7 +176,10 @@ def test_only_a_few_chats_stay_open(host):
         for chat in "abcdef":
             await use.say("hi", chat)
         assert list(use.agent._open) == list("def")
-        await until(lambda: len(use.link._channels) == claude.MOST_OPEN)
+        await until(lambda: len(use.link._channels) == 3)
+        use.host.agents.change_options(use.agent_id, Options(most_open=1))
+        await use.say("hi", "b")
+        await until(lambda: len(use.link._channels) == 1)
         assert await use.say("count", "a") == "hi|count"
         await use.agent.forget("a")
         assert await use.say("count", "a") == "count"
@@ -181,12 +188,50 @@ def test_only_a_few_chats_stay_open(host):
 
 
 def test_it_sleeps_and_wakes(host, monkeypatch):
-    monkeypatch.setattr(ClaudeAgent, "IDLE_TIME", 0.3)
+    monkeypatch.setattr(options, "MINUTE", 0.03)
 
     async def work(use):
         await use.say("first")
         await until(lambda: use.state == "asleep" and not use.link._channels)
         assert await use.say("count") == "first|count" and use.state == "ready"
+
+    using(host, work)
+
+
+def test_it_stays_open_as_long_as_the_user_wants(host, monkeypatch):
+    monkeypatch.setattr(options, "MINUTE", 0.03)
+
+    async def work(use):
+        def change(**new):
+            use.host.agents.change_options(use.agent_id, Options(**new))
+
+        await use.say("start task")
+        await asyncio.sleep(0.8)
+        assert use.state == "ready"  # it waits for the task
+        await use.say("end task")
+        await until(lambda: use.state == "asleep")
+
+        await use.say("start task")
+        change(waits_for_tasks=False)
+        await until(lambda: use.state == "asleep")
+
+        change(close_after=0)
+        await use.say("hi")
+        await asyncio.sleep(0.8)
+        assert use.state == "ready"
+        change(close_after=5)  # counts for an agent that is already open
+        await until(lambda: use.state == "asleep")
+
+    using(host, work)
+
+
+def test_chats_with_tasks_stay_open(host):
+    async def work(use):
+        use.host.agents.change_options(use.agent_id, Options(most_open=1))
+        await use.say("start task", "a")
+        for chat in "bcd":
+            await use.say("hi", chat)
+        assert list(use.agent._open) == ["a", "d"]
 
     using(host, work)
 

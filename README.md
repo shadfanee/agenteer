@@ -78,7 +78,9 @@ One connector is enough for all agents on a computer, and they can work at the s
 What to know:
 
 - **It opens a new one.** It has your agent's settings, memory and sign-in, but it's not the one open in your terminal.
-- **It's only open while you use it.** After 10 minutes without a reply it's closed, and your next message opens it again.
+- **It's only open while you use it.** After a while without a reply it's closed, and your next message opens it again. On the
+  agent's page you choose when, or never, and how many chats stay open. Claude Code also stays open while it has something
+  running in the background, unless you turn that off. Closing another agent can stop what it runs in the background.
 - **It can do what you can do on that computer.** The folder is where it starts, not a limit.
 - **Nothing is approved for you.** The app can't show approvals yet, so Agenteller refuses them. What your agent's
   own settings already allow still runs. Claude Code and Gemini CLI are always switched to the mode that asks. Check this

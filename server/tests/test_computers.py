@@ -19,9 +19,8 @@ from device import Key
 from fastapi import HTTPException
 
 from agenteller.access import computers
-from agenteller.agents import registry
+from agenteller.agents import options, registry
 from agenteller.agents.agent import AgentProblem, Request
-from agenteller.agents.program import ProgramAgent
 from agenteller.commands import DeviceServer
 from agenteller.console import NewProgram, _offered
 from agenteller.server import create_device_app
@@ -234,7 +233,7 @@ def test_several_agents_work_at_the_same_time(host):
 
 
 def test_it_sleeps_when_idle_and_wakes_for_a_message(host, monkeypatch):
-    monkeypatch.setattr(ProgramAgent, "IDLE_TIME", 0.2)
+    monkeypatch.setattr(options, "MINUTE", 0.02)
 
     async def work():
         async with served(host), connected(host) as computer:
@@ -249,7 +248,7 @@ def test_it_sleeps_when_idle_and_wakes_for_a_message(host, monkeypatch):
 
 
 def test_a_sleeping_agent_notices_that_its_computer_is_gone(host, monkeypatch):
-    monkeypatch.setattr(ProgramAgent, "IDLE_TIME", 0.1)
+    monkeypatch.setattr(options, "MINUTE", 0.01)
 
     async def work():
         async with served(host):
@@ -259,6 +258,20 @@ def test_a_sleeping_agent_notices_that_its_computer_is_gone(host, monkeypatch):
             await until(lambda: "isn't connected" in host.agents.problem(agent))
 
     asyncio.run(work())
+
+
+def test_the_console_changes_how_long_it_stays_open(client, host):
+    settings = {"computer": "x", "program": "echo", "folder": "/x"}
+    agent = "a1"
+    with host.database as db:
+        db.execute("INSERT INTO agents (id, name, path, connection, settings) VALUES (?, 'Echo', 'echo', 'program', ?)", [agent, json.dumps(settings)])
+    shown = lambda: client.get("/api/state").json()["agents"][0]["program"]["options"]  # noqa: E731
+    assert shown() == {"close_after": 10, "most_open": 3, "waits_for_tasks": True}
+    new = {"close_after": 0, "most_open": 8, "waits_for_tasks": False}
+    assert client.put(f"/api/agents/{agent}/options", json=new).status_code == 204
+    assert shown() == new and host.agents.settings(agent) == settings | new
+    for wrong in ({"close_after": -1}, {"most_open": 0}):
+        assert client.put(f"/api/agents/{agent}/options", json=new | wrong).status_code == 422
 
 
 def test_the_folder_can_be_changed(host, tmp_path):

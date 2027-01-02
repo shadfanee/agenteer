@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from importlib.metadata import version
 
 from agenteller.agents.agent import Agent, AgentProblem, Event, Notice, Request, Text
+from agenteller.agents.options import Options
 from agenteller.agents.rpc import METHOD_NOT_FOUND, Pipe, PipeClosed, Rpc, RpcError
 from agenteller.agents.words import as_dict, prompt_for, shortened
 
@@ -20,7 +21,6 @@ LOGIN_NEEDED = -32000
 START_TIME = 60  # seconds, because some agents load a lot first
 OPEN_TIME = 120  # seconds, because a long chat can be sent again in full when it's loaded
 STOP_TIME = 15  # seconds an agent has to stop a reply before the chat can go on
-MOST_OPEN = 5  # chats that are kept open in the agent, if it can open closed ones again
 log = logging.getLogger(__name__)
 
 
@@ -192,7 +192,7 @@ class AcpAgent(Agent):
         if "close" not in self._can or not ("resume" in self._can or self._can_load):
             return
         idle = [other for other in self._open_sessions[:-1] if other not in self._replies]
-        for other in idle[: max(0, len(self._open_sessions) - MOST_OPEN)]:
+        for other in idle[: max(0, len(self._open_sessions) - Options.of(self.settings).most_open)]:
             self._open_sessions.remove(other)
             self._in_background(self._tell("session/close", other))
 

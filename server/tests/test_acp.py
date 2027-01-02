@@ -8,6 +8,7 @@ from test_devices import Phone, new_invite
 
 from agenteller.agents import registry
 from agenteller.agents.acp import AcpAgent
+from agenteller.agents.options import Options
 from agenteller.agents.rpc import Pipe, PipeClosed
 from agenteller.database import Database
 
@@ -270,7 +271,7 @@ def test_deletes_and_closes_if_the_agent_can(client, phone, agent, fake):
 
 
 def test_closes_chats_that_are_not_used(client, phone, agent, fake, monkeypatch):
-    monkeypatch.setattr("agenteller.agents.acp.MOST_OPEN", 2)
+    monkeypatch.setattr(Options, "of", lambda settings: Options(most_open=2))
     fake.can(close={}, resume={})
     restart(client, phone, agent)
     first, _, _ = phone.ask()

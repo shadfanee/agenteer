@@ -5,6 +5,7 @@ In the server folder: uv run python tests/try_claude.py
 
 import asyncio
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -15,7 +16,8 @@ from test_claude import Use
 from test_computers import connected, served
 
 from agenteller.agents.agent import Notice
-from agenteller.agents.claude import ClaudeAgent
+from agenteller.agents.options import Options
+from agenteller.agents import options
 from agenteller.server import Host
 
 
@@ -25,11 +27,16 @@ async def until(check):
             await asyncio.sleep(0.05)
 
 
+def sleeps() -> bool:
+    """Whether the long background task is running."""
+    return subprocess.run(["pgrep", "-fx", "sleep 4321"], capture_output=True, check=False).returncode == 0
+
+
 async def work(folder: Path) -> None:
     os.environ["XDG_CONFIG_HOME"] = str(folder / "config")
     host = Host(folder / "data", 9000, "localhost:1")
     (folder / "work").mkdir()
-    ClaudeAgent.IDLE_TIME = 3
+    options.MINUTE = 0.3
     async with served(host), connected(host) as computer:
         use = Use(host, computer)
         await until(lambda: use.state == "ready")
@@ -53,6 +60,20 @@ async def work(folder: Path) -> None:
         question = "What is my word? Reply with just the word."
         words = await asyncio.gather(use.say(question), use.say(question, "b"))
         print("After sleeping:", words)
+        print(await use.say("Run exactly `sleep 14` with the Bash tool and run_in_background set to true. Then reply with just: started", "e"))
+        if use.agent._open["e"].has_tasks:  # your own settings may not allow it
+            await asyncio.sleep(9)  # three times as long as it takes to fall asleep
+            assert use.state == "ready"
+            await until(lambda: use.state == "asleep")
+            print("It stayed open for its background task, and closed after that")
+            use.host.agents.change_options(use.agent_id, Options(waits_for_tasks=False))
+            await use.say("Do the same again, but with `sleep 4321`.", "e")
+            assert sleeps()
+            await until(lambda: use.state == "asleep")
+            await until(lambda: not sleeps())
+            print("Without waiting, closing it also stopped the background task")
+        else:
+            print("The background task was not allowed, so that part was not tried")
         assert [word.strip(" .").lower() for word in words] == ["teal", "red"]
 
 

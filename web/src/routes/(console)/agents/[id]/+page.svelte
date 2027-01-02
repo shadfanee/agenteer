@@ -6,6 +6,7 @@
 	import AddDevice from './AddDevice.svelte';
 	import ConnectionDialog from './ConnectionDialog.svelte';
 	import FolderDialog from './FolderDialog.svelte';
+	import OpenSettings from './OpenSettings.svelte';
 	import PasswordDialog from './PasswordDialog.svelte';
 	import Photo from './Photo.svelte';
 	import { attempt } from '#lib/attempt.js';
@@ -131,6 +132,10 @@
 			</div>
 		</div>
 	</Section>
+
+	{#if agent.program}
+		<Section title="Staying open"><OpenSettings {agent} program={agent.program} /></Section>
+	{/if}
 
 	<div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border bg-card p-4 text-sm">
 		<p>Remove this agent from Agenteller</p>

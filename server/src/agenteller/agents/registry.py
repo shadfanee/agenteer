@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 from agenteller.agents.agent import Agent, AgentProblem
 from agenteller.agents.claude import ClaudeAgent
+from agenteller.agents.options import Options
 from agenteller.agents.pretend import PretendAgent
 from agenteller.agents.program import ProgramAgent
 from agenteller.agents.web_address import WebAddressAgent
@@ -121,6 +122,16 @@ class Agents:
         if agent_id in self._running:
             await self._stop(agent_id, "Its connection was changed.")
             self.start(agent_id, "Its connection was changed.")
+
+    def change_options(self, agent_id: str, new: Options) -> None:
+        """Counts at once, and nothing is interrupted."""
+        settings = self.settings(agent_id) | new.model_dump()
+        with self._database as db:
+            db.execute("UPDATE agents SET settings = ? WHERE id = ?", [json.dumps(settings), agent_id])
+        self._database.log("Settings changed", agent_id, detail="They say how long it stays open, and how many chats.")
+        if running := self._running.get(agent_id):
+            running.agent.settings = settings
+            running.agent.options_changed()
 
     def set_photo(self, agent_id: str, photo: bytes | None) -> None:
         with self._database as db:
