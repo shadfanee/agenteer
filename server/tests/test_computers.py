@@ -19,11 +19,12 @@ from device import Key
 from agenteller.access import computers
 from agenteller.agents import registry
 from agenteller.agents.agent import AgentProblem, Request
+from agenteller.agents.program import ProgramAgent
 from agenteller.commands import DeviceServer
 from agenteller.server import create_device_app
 
 AGENT = '''
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 def say(**message): print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
 print("Welcome! This line isn't a message.", flush=True)
 for line in sys.stdin:
@@ -33,6 +34,7 @@ for line in sys.stdin:
     if method == "session/new": say(id=message["id"], result={"sessionId": "s"})
     if method != "session/prompt": continue
     text = params["prompt"][0]["text"]
+    if text == "slow": time.sleep(0.5)
     if text == "die": sys.exit("oh no")
     if text == "where": text = os.getcwd()
     if text == "child": text = str(subprocess.Popen(["sleep", "60"]).pid)
@@ -45,6 +47,7 @@ for line in sys.stdin:
 @pytest.fixture(autouse=True)
 def this_computer(tmp_path, monkeypatch):
     """A home folder with one agent in it, and none of the real ones."""
+    (tmp_path / "home").mkdir()
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(known, "AGENTS", ())
     monkeypatch.setattr(registry, "PAUSES", (0.05,))
@@ -113,12 +116,13 @@ async def end(running):
     await asyncio.gather(running, return_exceptions=True)
 
 
-def add_agent(host, computer, folder=""):
-    return host.agents.add("Echo", "program", {"computer": computer, "program": "echo", "folder": folder})
+def add_agent(host, computer, folder=None, name="Echo"):
+    folder = folder or os.environ["HOME"]
+    return host.agents.add(name, "program", {"computer": computer, "program": "echo", "folder": folder})
 
 
-async def say(host, agent, text):
-    events = [event async for event in host.agents.running(agent).reply(Request(chat_id="c", message_id="m", text=text))]
+async def say(host, agent, text, chat="c"):
+    events = [event async for event in host.agents.running(agent).reply(Request(chat_id=chat, message_id="m", text=text))]
     return "".join(event.text for event in events)
 
 
@@ -128,7 +132,7 @@ def test_a_message_goes_to_the_agent_and_back(host, tmp_path):
             agent = add_agent(host, computer)
             await until(lambda: host.agents.state(agent) == "ready")
             assert await say(host, agent, "Hello") == "Hello"
-            assert await say(host, agent, "where") == str(tmp_path / "home/Agenteller/echo")
+            assert await say(host, agent, "where") == str(tmp_path / "home")
             long = await say(host, agent, "long" + "ü" * 700_000)  # larger than one WebSocket message both ways
             assert long.startswith("700004é") and len(long) == 6 + 1_500_000
 
@@ -191,8 +195,10 @@ def test_a_bad_folder_is_explained(host, tmp_path):
 
     asyncio.run(work())
     agent = known.find_all()[0]
-    with pytest.raises(CantOpen):
-        choose_folder(agent, "project")
+    for folder in ("project", ""):
+        with pytest.raises(CantOpen):
+            choose_folder(agent, folder)
+    assert not (tmp_path / "home/Agenteller").exists()
     assert choose_folder(agent, str(tmp_path)) == tmp_path
 
 
@@ -204,6 +210,75 @@ def test_the_server_can_only_choose_agents_from_the_list(host):
                     await host.computers.open(computer, program, "")
 
     asyncio.run(work())
+
+
+def test_several_agents_work_at_the_same_time(host):
+    async def work():
+        async with served(host), connected(host) as computer:
+            agents = [add_agent(host, computer, name=f"Echo {number}") for number in range(4)]
+            await until(lambda: all(host.agents.state(agent) == "ready" for agent in agents))
+            began = time.monotonic()
+            answers = await asyncio.gather(*(say(host, agent, "slow", agent) for agent in agents))
+            assert answers == ["slow"] * 4 and time.monotonic() - began < 1.2  # one after the other takes 2 seconds
+
+    asyncio.run(work())
+
+
+def test_it_sleeps_when_idle_and_wakes_for_a_message(host, monkeypatch):
+    monkeypatch.setattr(ProgramAgent, "IDLE_TIME", 0.2)
+
+    async def work():
+        async with served(host), connected(host) as computer:
+            agent = add_agent(host, computer)
+            await until(lambda: host.agents.state(agent) == "asleep")
+            assert not host.computers.link(computer)._channels
+            assert await asyncio.gather(say(host, agent, "slow", "a"), say(host, agent, "two", "b")) == ["slow", "two"]
+            assert host.agents.state(agent) == "ready" and len(host.computers.link(computer)._channels) == 1
+            await until(lambda: host.agents.state(agent) == "asleep")
+
+    asyncio.run(work())
+
+
+def test_a_sleeping_agent_notices_that_its_computer_is_gone(host, monkeypatch):
+    monkeypatch.setattr(ProgramAgent, "IDLE_TIME", 0.1)
+
+    async def work():
+        async with served(host):
+            async with connected(host) as computer:
+                agent = add_agent(host, computer)
+                await until(lambda: host.agents.state(agent) == "asleep")
+            await until(lambda: "isn't connected" in host.agents.problem(agent))
+
+    asyncio.run(work())
+
+
+def test_the_folder_can_be_changed(host, tmp_path):
+    async def work():
+        async with served(host), connected(host) as computer:
+            agent = add_agent(host, computer)
+            await until(lambda: host.agents.state(agent) == "ready")
+            await host.agents.change_settings(agent, host.agents.settings(agent) | {"folder": str(tmp_path)})
+            await until(lambda: host.agents.state(agent) == "ready")
+            assert await say(host, agent, "where") == str(tmp_path)
+
+    asyncio.run(work())
+
+
+def test_own_agents_can_be_added_and_removed():
+    known.add_own("My Shell", ["sh", "-c", "true"])
+    assert [(agent.id, agent.name) for agent in known.find_all()] == [("echo", "Echo"), ("my-shell", "My Shell")]
+    for name, command in (("Other", ["not-installed"]), ("Other", []), ("!", ["sh"])):
+        with pytest.raises(storage.Unusable):
+            known.add_own(name, command)
+    assert known.remove_own("my shell") and not known.remove_own("my shell")
+    assert [agent.id for agent in known.find_all()] == ["echo"]
+
+
+def test_only_one_connector_runs():
+    lock = storage.only_one()
+    assert lock and not storage.only_one()
+    lock.close()
+    assert storage.only_one()
 
 
 def test_new_agents_are_noticed(host):
@@ -302,7 +377,7 @@ def test_a_devices_key_is_no_computers_key(client, host):
 
 def test_the_console_only_adds_agents_that_are_offered(client, host):
     assert client.post("/api/computers/codes").json()["lifetime"] == 600
-    new = {"name": "Echo", "connection": "program", "program": {"computer": "made-up", "program": "echo"}}
+    new = {"name": "Echo", "connection": "program", "program": {"computer": "made-up", "program": "echo", "folder": "/"}}
     assert client.post("/api/agents", json=new).status_code == 422
     assert client.post("/api/agents", json={"name": "Echo", "connection": "program"}).status_code == 422
     assert client.delete("/api/computers/made-up").status_code == 404

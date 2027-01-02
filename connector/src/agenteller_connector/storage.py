@@ -5,6 +5,11 @@ import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
 
 class Unusable(Exception):
     """Something in the connector's folder is wrong. The text is for the user."""
@@ -45,6 +50,19 @@ def save(link: Link) -> None:
     with open(os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as output:
         json.dump(asdict(link), output)
     unfinished.replace(file())
+
+
+def only_one():
+    """Returns something to keep while the connector runs, or None if another one is running already."""
+    folder().mkdir(parents=True, exist_ok=True)
+    lock = open(folder() / "running.lock", "w")
+    if fcntl:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            return None
+    return lock
 
 
 def forget() -> bool:

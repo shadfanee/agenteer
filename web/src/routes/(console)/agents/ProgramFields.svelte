@@ -76,12 +76,13 @@
 			autocomplete="off"
 			autocapitalize="none"
 			spellcheck={false}
-			placeholder="A new, empty folder"
+			required
+			placeholder="~/projects/website"
 			bind:value={folder}
 			aria-describedby="{id}-folder-hint"
 		/>
 		<p id="{id}-folder-hint" class="text-xs text-muted-foreground">
-			Where it works on that computer, such as ~/projects/website. It isn't limited to this folder.
+			One that's already on that computer. The agent works there, but isn't limited to it.
 		</p>
 	</div>
 {/if}

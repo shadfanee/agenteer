@@ -22,14 +22,9 @@ class CantOpen(Exception):
 
 
 def choose_folder(agent: Found, folder: str) -> Path:
-    """The chosen one, or an own one for the agent."""
+    """Has to be there already, because the connector never makes one."""
     if not folder:
-        own = Path.home() / "Agenteller" / agent.id
-        try:
-            own.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            raise CantOpen(f"The folder {own} couldn't be created.") from error
-        return own
+        raise CantOpen(f"{agent.name} has no folder to work in yet. Choose one in Agenteller, under Connection.")
     chosen = Path(os.path.expanduser(folder))
     if not chosen.is_absolute():
         raise CantOpen("The folder has to start with / or ~.")

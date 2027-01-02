@@ -5,6 +5,7 @@
 	import AgentForm from '../AgentForm.svelte';
 	import AddDevice from './AddDevice.svelte';
 	import ConnectionDialog from './ConnectionDialog.svelte';
+	import FolderDialog from './FolderDialog.svelte';
 	import PasswordDialog from './PasswordDialog.svelte';
 	import Photo from './Photo.svelte';
 	import { attempt } from '#lib/attempt.js';
@@ -21,6 +22,7 @@
 
 	let isAddingDevice = $state(false);
 	let isChangingConnection = $state(false);
+	let isChangingFolder = $state(false);
 	let isSettingPassword = $state(false);
 	let isRemoving = $state(false);
 
@@ -71,10 +73,17 @@
 				{#if agent.program}
 					<dt class="text-muted-foreground">Computer</dt>
 					<dd class="break-all">{agent.program.computer || 'Removed'}</dd>
-					<dt class="text-muted-foreground">Folder</dt>
-					<dd class="break-all">{agent.program.folder || `~/Agenteller/${agent.program.program}`}</dd>
 				{/if}
 			</dl>
+			{#if agent.program}
+				<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
+					<div class="min-w-0 flex-1 basis-60">
+						<h3 class="font-medium">Folder</h3>
+						<p class="mt-0.5 break-all text-muted-foreground">{agent.program.folder || 'None yet'}</p>
+					</div>
+					<Button variant="outline" onclick={() => (isChangingFolder = true)}>Change</Button>
+				</div>
+			{/if}
 			{#if agent.settings}
 				<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
 					<div class="min-w-0 flex-1 basis-60">
@@ -130,6 +139,7 @@
 
 	<AddDevice {agent} bind:open={isAddingDevice} />
 	<ConnectionDialog {agent} bind:open={isChangingConnection} />
+	<FolderDialog {agent} bind:open={isChangingFolder} />
 	<PasswordDialog {agent} bind:open={isSettingPassword} />
 	<AlertDialog.Root bind:open={isRemoving}>
 		<AlertDialog.Content>

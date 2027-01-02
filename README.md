@@ -71,25 +71,32 @@ You need [uv](https://docs.astral.sh/uv/).
    uv tool install ./connector
    ```
 
-2. In the console, select **Add agent**, then **On a computer**. Copy the two commands it shows and run them there.
-3. Choose the agent. If it needs something else first, such as an adapter, the console shows the command for it.
+2. In the console, select **Add agent**, then **On a computer**. Copy the command it shows and run it there. It links the
+   computer and keeps the connector running in the background, also after a restart.
+3. Choose the agent and a folder for it to work in. If it needs something else first, such as an adapter, the console shows
+   the command for it.
+
+One connector is enough for all agents on a computer, and they can work at the same time.
 
 What to know:
 
 - **It opens a new one.** It has your agent's settings, memory and sign-in, but it's not the one open in your terminal.
+- **It's only open while you use it.** After 10 minutes without a reply it's closed, and your next message opens it again.
 - **It can do what you can do on that computer.** The folder is where it starts, not a limit.
 - **Nothing is approved for you.** The app can't show approvals yet, so Agenteller refuses them. What your agent's
   own settings already allow still runs. Claude Code and Gemini CLI are always switched to the mode that asks. Check this
   yourself for other agents.
-- **The connector has to keep running.** It doesn't start with the computer yet.
 - From another computer, set Agenteller's address in **Settings** first, so that the connector can find it.
 
-Agenteller can only open agents from the connector's own list, which `agenteller-connector agents` shows. To add one that
-speaks the [Agent Client Protocol](https://agentclientprotocol.com), write it in `~/.config/agenteller-connector/agents.json`:
+Agenteller decides everything else, but not which programs may run: it can only open agents from the connector's own list. To
+add one that speaks the [Agent Client Protocol](https://agentclientprotocol.com), run its command after a name for it:
 
-```json
-{"atlas": {"name": "Atlas", "command": ["atlas", "--acp"]}}
+```sh
+agenteller-connector add "Atlas" atlas --acp
 ```
+
+Other commands are `status`, `start`, `stop`, `remove` and `unlink`. After updating the connector with
+`uv tool install --reinstall ./connector`, run `agenteller-connector start` again.
 
 How the connector and the server talk is described in [docs/connector.md](docs/connector.md).
 

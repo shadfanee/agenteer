@@ -92,8 +92,44 @@ def own_file() -> Path:
     return storage.folder() / "agents.json"
 
 
+def add_own(name: str, command: list[str]) -> str:
+    """Returns the new agent's ID. Replaces one with the same name."""
+    agent_id = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].strip("-")
+    try:
+        _read(agent_id, {"name": name, "command": command})
+    except ValueError as error:
+        raise storage.Unusable(f"That doesn't work: {error}.") from error
+    if any(agent.id == agent_id for agent in AGENTS):
+        raise storage.Unusable(f"{name} is already known. Choose another name.")
+    if not _where(command[0]):
+        raise storage.Unusable(f"There is no program {command[0]} on this computer.")
+    _own()  # so that a broken file isn't overwritten
+    _save_own(_read_file() | {agent_id: {"name": name, "command": command}})
+    return agent_id
+
+
+def remove_own(name: str) -> bool:
+    """Whether there was one."""
+    _own()
+    listed = _read_file()
+    kept = {agent_id: agent for agent_id, agent in listed.items() if name.lower() not in (agent_id, agent["name"].lower())}
+    _save_own(kept)
+    return kept != listed
+
+
+def _read_file() -> dict:
+    return json.loads(own_file().read_text()) if own_file().exists() else {}
+
+
+def _save_own(listed: dict) -> None:
+    own_file().parent.mkdir(parents=True, exist_ok=True)
+    unfinished = own_file().with_suffix(".new")
+    unfinished.write_text(json.dumps(listed, indent=2, ensure_ascii=False) + "\n")
+    unfinished.replace(own_file())
+
+
 def _own() -> list[Known]:
-    """The user's own agents, such as {"atlas": {"name": "Atlas", "command": ["atlas", "--acp"]}}."""
+    """The user's own agents, which `agenteller-connector add` saves, such as {"atlas": {"name": "Atlas", "command": ["atlas", "--acp"]}}."""
     try:
         listed = json.loads(own_file().read_text())
         return [_read(agent_id, agent) for agent_id, agent in listed.items()]

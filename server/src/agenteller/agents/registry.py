@@ -59,7 +59,7 @@ class Agents:
         """`on_state` is called with an agent's ID and its new state."""
         self._database = database
         self._on_state = on_state
-        self.computers = Computers(database, self._computer_connected)
+        self.computers = Computers(database, self._computer_connected, self._computer_lost)
         self._running: dict[str, Running] = {}
         self._reasons: dict[str, str] = {}
         """Why an agent is starting or stopping, for the logs."""
@@ -112,6 +112,8 @@ class Agents:
             return
         with self._database as db:
             db.execute("UPDATE agents SET settings = ? WHERE id = ?", [json.dumps(settings), agent_id])
+            # The agent keeps its chats by folder. They go on in a new session, which is told what was said.
+            db.execute("UPDATE chats SET session = NULL WHERE agent_id = ?", [agent_id])
         self._database.log("Connection changed", agent_id, detail="It connects again if it's running.")
         if agent_id in self._running:
             await self._stop(agent_id, "Its connection was changed.")
@@ -183,6 +185,12 @@ class Agents:
         for running in self._running.values():
             if running.problem and running.agent.settings.get("computer") == computer_id:
                 running.try_now.set()
+
+    def _computer_lost(self, computer_id: str, reason: str) -> None:
+        """Also tells the agents that are asleep, which wouldn't notice."""
+        for running in self._running.values():
+            if running.agent.settings.get("computer") == computer_id:
+                running.agent.lost(reason)
 
     async def _keep_connected(self, agent_id: str, running: Running) -> None:
         """Starts the agent, and starts it again whenever it fails or its connection breaks."""
@@ -264,6 +272,6 @@ class Agents:
         }
         if state == "offline" and self.problem(agent_id):
             texts["offline"] = "Agent can't be reached"
-        detail = "Devices can chat with it now." if state == "ready" else self._reasons.pop(agent_id, "")
+        detail = "Devices can chat with it now." if state == "ready" else "It opens again when someone writes to it." if state == "asleep" else self._reasons.pop(agent_id, "")
         self._database.log(texts.get(state, state), agent_id, detail=detail)
         self._on_state(agent_id, state)

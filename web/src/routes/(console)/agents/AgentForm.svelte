@@ -18,7 +18,7 @@
 	let { name = '', asksConnection = false, save, children }: Props = $props();
 
 	const connections: { value: Connection; title: string; description: string }[] = [
-		{ value: 'program', title: 'On a computer', description: 'An agent you have installed, such as Claude Code. Opens a new one for your chats.' },
+		{ value: 'program', title: 'On a computer', description: 'An agent you have installed, such as Claude Code. Opened when you write to it.' },
 		{ value: 'address', title: 'Web address', description: 'A model that follows OpenAI\'s API, such as in Ollama or llama-swap. It chats, without tools.' },
 		{ value: 'pretend', title: 'Pretend agent', description: 'Built in. Answers with made-up text, for trying things out.' }
 	];

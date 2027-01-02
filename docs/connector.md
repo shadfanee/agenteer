@@ -39,13 +39,15 @@ whoever answers there. The limits for strangers are the same as for devices, and
 | --- | --- | --- |
 | Connector | `agents`: `agents` | The agents on the computer have changed. Each has an `id` and a `name`, and if it can't be opened yet, a `problem` and maybe a `command` that solves it. |
 | Server | `addresses`: `addresses` | Where the server can be found from now on. |
-| Server | `open`: `channel`, `agent`, `folder` | Open the agent with this `id`. The server makes the channel's number, and never uses one twice. An empty folder means the agent's own one. |
+| Server | `open`: `channel`, `agent`, `folder` | Open the agent with this `id`. The server makes the channel's number, and never uses one twice. |
 | Connector | `opened`: `channel`, `folder`, `asking_mode` | It's open. `asking_mode` is the ACP mode in which it asks before it changes something, or empty. The server switches every session to it. |
 | Both | `message`: `channel`, `text`, `more` | One ACP message. A long one is sent in parts of up to 200,000 characters, and `more` is `true` for all but the last. |
 | Server | `close`: `channel` | End the agent and everything it started. |
 | Connector | `closed`: `channel`, `reason` | It ended or couldn't be opened. The reason is for the user. |
 
+One connector serves a whole computer, with a channel for each open agent. They work at the same time.
+
 All agents are closed when the connection ends. The server opens them again once the connector is back.
 
 **The server can only name an agent, never a command.** Which command belongs to it is decided on the computer: by the
-connector's own list, and by the user's `agents.json`.
+connector's own list, and by the agents the user added there.

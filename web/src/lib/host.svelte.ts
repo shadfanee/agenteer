@@ -19,7 +19,6 @@ export interface ProgramChoice {
 	/** The computer's ID. */
 	computer: string;
 	program: string;
-	/** Empty for a new one. */
 	folder: string;
 }
 
@@ -218,6 +217,7 @@ export const changeConnection = (id: string, settings: WebAddress) => send('PUT'
 /** The names of the models a server has. Without a key, the one saved for the agent is used. */
 export const findModels = async (url: string, key?: string, agentId?: string): Promise<string[]> =>
 	(await send('POST', '/models', { url, key, agent_id: agentId })).json();
+export const changeFolder = (id: string, folder: string) => send('PUT', `/agents/${id}/folder`, { folder });
 export const renameAgent = (id: string, name: string) => send('PATCH', `/agents/${id}`, { name });
 export const removeAgent = (id: string) => send('DELETE', `/agents/${id}`);
 export const startAgent = (id: string) => send('POST', `/agents/${id}/start`);

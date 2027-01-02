@@ -37,13 +37,19 @@ class ModelSearch(BaseModel):
     agent_id: str | None = None
 
 
+Folder = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+class NewFolder(BaseModel):
+    folder: Folder
+
+
 class NewProgram(BaseModel):
     """An agent that a connector opens on its computer."""
 
     computer: str
     program: str
-    folder: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ""
-    """Left empty for a new one."""
+    folder: Folder
 
 
 class NewAgent(BaseModel):
@@ -186,6 +192,12 @@ def create_console(host: "Host") -> APIRouter:
             raise HTTPException(409, "This agent has no address to change.")
         settings = _checked(WebAddressSettings, url=new.url, model=new.model, key=key_for(agent_id, new.url, new.key))
         await host.agents.change_settings(agent_id, settings)
+
+    @api.put("/agents/{agent_id}/folder", status_code=204)
+    async def change_folder(agent_id: str, new: NewFolder) -> None:
+        if existing(agent_id)["connection"] != "program":
+            raise HTTPException(409, "This agent has no folder.")
+        await host.agents.change_settings(agent_id, host.agents.settings(agent_id) | {"folder": new.folder})
 
     @api.delete("/agents/{agent_id}", status_code=204)
     async def remove_agent(agent_id: str) -> None:

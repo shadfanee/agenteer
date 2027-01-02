@@ -16,8 +16,10 @@
 	let timer: ReturnType<typeof setTimeout>;
 
 	const steps = $derived([
-		{ text: 'Link it with this code. It works once, for 10 minutes.', command: `agenteller-connector link ${code}` },
-		{ text: 'Start the connector, and leave it running.', command: 'agenteller-connector run' }
+		{
+			text: 'Run this there. It links the computer and keeps the connector running in the background. The code works once, for 10 minutes.',
+			command: `agenteller-connector link ${code}`
+		}
 	]);
 
 	async function makeCode() {

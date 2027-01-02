@@ -253,10 +253,10 @@ class Link:
 
 
 class Computers:
-    def __init__(self, database: Database, on_connected: Callable[[str], None]) -> None:
-        """`on_connected` is called with a computer's ID."""
+    def __init__(self, database: Database, on_connected: Callable[[str], None], on_lost: Callable[[str, str], None]) -> None:
+        """Both are called with a computer's ID, and `on_lost` also with a text for the user."""
         self._database = database
-        self._on_connected = on_connected
+        self._on_connected, self._on_lost = on_connected, on_lost
         self._links: dict[str, Link] = {}
         self._closing: set[asyncio.Task] = set()
 
@@ -276,10 +276,11 @@ class Computers:
     def discard(self, link: Link) -> None:
         if self._links.get(link.id) is link:
             del self._links[link.id]
+            self._on_lost(link.id, f"The connection to {link.name} broke.")
 
     async def remove(self, computer_id: str) -> None:
         known.remove(self._database, computer_id)
-        if link := self._links.pop(computer_id, None):
+        if link := self._links.get(computer_id):
             await link.close()
 
     async def tell(self, message: dict) -> None:
