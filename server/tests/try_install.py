@@ -76,7 +76,13 @@ async def work(folder: Path) -> None:
             assert not service.is_running()
             await connector("start")
             await until(lambda: host.computers.link(computer) not in (None, link))
-            print("Stopped and started again")
+            for _ in range(3):
+                await until(lambda: host.agents.state(agents[0]) in ("ready", "asleep"))
+                await say(host, agents[0], "awake")  # so that there is an agent to close
+                link = host.computers.link(computer)
+                await connector("start")  # as after an update, while it's running
+                await until(lambda: host.computers.link(computer) not in (None, link))
+            print("Stopped, started and restarted")
             await connector("remove", "Echo")
         finally:
             print(await connector("uninstall"))

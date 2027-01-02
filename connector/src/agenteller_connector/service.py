@@ -34,7 +34,7 @@ def start() -> None:
             "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False},
         }  # fmt: skip
         _write(_plist(), plistlib.dumps(content).decode())
-        _run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], may_fail=True)
+        _stop_mac()
         _run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(_plist())])
     elif sys.platform == "win32":
         _stop_windows()
@@ -65,7 +65,7 @@ def stop() -> bool:
         file.unlink()
         _systemctl("daemon-reload")
     else:
-        _run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], may_fail=True)
+        _stop_mac()
         file.unlink()
     return True
 
@@ -100,6 +100,16 @@ def _stop_windows() -> None:
     _run(["taskkill", "/F", "/PID", str(process)], may_fail=True)  # its agents end with it
     for _ in range(50):
         if _windows_process() is None:
+            return
+        time.sleep(0.1)
+    raise Unusable("The connector that's running couldn't be stopped.")
+
+
+def _stop_mac() -> None:
+    """Waits until it's gone, because launchctl doesn't, and can't start it again before that."""
+    _run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], may_fail=True)
+    for _ in range(150):  # closing agents can take a while
+        if not is_running():
             return
         time.sleep(0.1)
     raise Unusable("The connector that's running couldn't be stopped.")
